@@ -94,6 +94,7 @@ export interface ChatMessage {
   searchGrounded?: boolean;
   contextSummary?: string;
   attachmentName?: string;
+  learnedMemories?: Array<{ id: string; title: string; category: MemoryCategory }>;
   citations?: ChatCitation[];
   webCitations?: WebCitation[];
 }
@@ -164,6 +165,32 @@ export interface TrendSynthesis {
   privacyPath: "local" | "cloud";
 }
 
+export type MemoryCategory =
+  | "clinical_decision"
+  | "symptom_tolerance"
+  | "nutrition_comfort"
+  | "medication_safety"
+  | "care_preference";
+
+export interface MemoryArtifact {
+  id: string;
+  category: MemoryCategory;
+  title: string;
+  content: string;
+  source: "chat_learned" | "curated_synthesis" | "manual";
+  pinned: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export const MEMORY_CATEGORY_LABELS: Record<MemoryCategory, string> = {
+  clinical_decision: "Doctor Decisions & Protocol",
+  symptom_tolerance: "Symptoms & Side Effects",
+  nutrition_comfort: "Nutrition & Daily Comfort",
+  medication_safety: "Medication Safety & Interactions",
+  care_preference: "Family & Care Preferences",
+};
+
 export interface DatabaseState {
   version: number;
   settings: AppSettings;
@@ -171,6 +198,7 @@ export interface DatabaseState {
   chatMessages: ChatMessage[];
   carePlan?: CarePlanState;
   trendsCache?: Partial<Record<TrendTrack, TrendSynthesis>>;
+  memoryArtifacts?: MemoryArtifact[];
 }
 
 export interface SystemHealth {

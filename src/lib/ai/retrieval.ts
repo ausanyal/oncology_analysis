@@ -210,6 +210,22 @@ export function buildFullChartContext(params: {
   ].filter(Boolean);
   sections.push(profileLines.join("\n"));
 
+  // 1b. Curated Care Memory Artifacts (pinned first — learned from discussions & family notes)
+  const memories = [...(db.memoryArtifacts ?? [])].sort((a, b) => {
+    if (a.pinned !== b.pinned) return a.pinned ? -1 : 1;
+    return b.updatedAt.localeCompare(a.updatedAt);
+  });
+  if (memories.length > 0) {
+    const memLines = [
+      `=== CURATED PERSONALIZED CARE MEMORY (${memories.length} LEARNED ARTIFACTS) ===`,
+      ...memories.map(
+        (m) =>
+          `- ${m.pinned ? "[PINNED] " : ""}[${m.category}] ${m.title}: ${m.content}`
+      ),
+    ];
+    sections.push(memLines.join("\n"));
+  }
+
   // 2. Master Longitudinal Lab & Measurement Matrix across ALL uploaded records
   const allChronological = [...db.records].sort((a, b) =>
     a.reportDate.localeCompare(b.reportDate)
@@ -321,6 +337,7 @@ export function buildFullChartContext(params: {
     scopedRecordId
       ? "Focused Single Report + Care Profile"
       : `Full Chart (${allChronological.length} reports)`,
+    memories.length > 0 ? `${memories.length} care memories` : "",
     markerHistory.size > 0 ? `${markerHistory.size} tracked markers` : "",
     trendEntries.length > 0 ? `${trendEntries.length} trend artifact(s)` : "",
     cp?.weightLog?.length ? "Weight & Care Plan" : "",

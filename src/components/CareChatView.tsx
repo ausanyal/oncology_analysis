@@ -3,6 +3,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import {
   AlertCircle,
+  BookMarked,
   Brain,
   Check,
   Cloud,
@@ -21,6 +22,7 @@ import {
 } from "lucide-react";
 import type {
   ChatMessage,
+  MemoryArtifact,
   PrivacyMode,
   TrendSynthesis,
   TrendTrack,
@@ -33,13 +35,16 @@ interface CareChatViewProps {
   geminiModel: string;
   isCloudRun: boolean;
   recordsCount: number;
+  memoriesCount: number;
   trendsCache: Partial<Record<TrendTrack, TrendSynthesis>>;
   messages: ChatMessage[];
   defaultMode: PrivacyMode;
   scopedRecord: ClientRecord | null;
   onClearScopedRecord: () => void;
   onMessagesChange: (messages: ChatMessage[]) => void;
+  onMemoriesChange: (memories: MemoryArtifact[]) => void;
   onJumpToRecord: (recordId: string) => void;
+  onOpenMemoryTab: () => void;
 }
 
 const CLINICAL_POWER_PROMPTS = [
@@ -70,13 +75,16 @@ export function CareChatView({
   geminiModel,
   isCloudRun,
   recordsCount,
+  memoriesCount,
   trendsCache,
   messages,
   defaultMode,
   scopedRecord,
   onClearScopedRecord,
   onMessagesChange,
+  onMemoriesChange,
   onJumpToRecord,
+  onOpenMemoryTab,
 }: CareChatViewProps) {
   const [input, setInput] = useState("");
   const [mode, setMode] = useState<PrivacyMode>(
@@ -84,6 +92,7 @@ export function CareChatView({
   );
   const [thinkingLevel, setThinkingLevel] = useState<"high" | "xhigh">("high");
   const [enableWebSearch, setEnableWebSearch] = useState(false);
+  const [autoLearnMemory, setAutoLearnMemory] = useState(true);
   const [attachment, setAttachment] = useState<File | null>(null);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -119,6 +128,7 @@ export function CareChatView({
         if (scopedRecord?.id) fd.append("recordId", scopedRecord.id);
         fd.append("thinkingLevel", thinkingLevel);
         fd.append("enableWebSearch", enableWebSearch ? "true" : "false");
+        fd.append("autoLearnMemory", autoLearnMemory ? "true" : "false");
         fd.append("file", currentFile);
         res = await fetch("/api/chat", { method: "POST", body: fd });
       } else {
@@ -131,18 +141,23 @@ export function CareChatView({
             recordId: scopedRecord?.id,
             thinkingLevel,
             enableWebSearch,
+            autoLearnMemory,
           }),
         });
       }
 
       const data = (await res.json()) as {
         messages?: ChatMessage[];
+        memories?: MemoryArtifact[];
         error?: string;
       };
       if (!res.ok || !data.messages) {
         throw new Error(data.error || "Could not get an answer right now.");
       }
       onMessagesChange(data.messages);
+      if (Array.isArray(data.memories)) {
+        onMemoriesChange(data.memories);
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to send question.");
       setInput(q);
@@ -230,7 +245,22 @@ export function CareChatView({
             title="Ground answers with live oncology guidelines & clinical trials via Google Search"
           >
             <Globe className="h-3.5 w-3.5" />
-            Literature Search {enableWebSearch ? "On" : "Off"}
+            Literature {enableWebSearch ? "On" : "Off"}
+          </button>
+
+          {/* Auto-Learn Care Memory Toggle */}
+          <button
+            type="button"
+            onClick={() => setAutoLearnMemory((v) => !v)}
+            className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition ${
+              autoLearnMemory
+                ? "border-teal-300 bg-teal-50 text-teal-900"
+                : "border-stone-200 bg-white text-slate-600 hover:bg-stone-50"
+            }`}
+            title="Automatically curate durable preferences, doctor instructions & symptom patterns into care-memory.md"
+          >
+            <BookMarked className="h-3.5 w-3.5" />
+            Auto-Learn {autoLearnMemory ? "On" : "Off"}
           </button>
 
           {/* Local vs Cloud switch (shown only on Mac local dev) */}
@@ -300,10 +330,17 @@ export function CareChatView({
           ) : (
             <span className="text-slate-600">
               All <strong>{recordsCount}</strong> uploaded document
-              {recordsCount === 1 ? "" : "s"} • Master Lab Matrix • Weight &amp;
-              Care Plan
+              {recordsCount === 1 ? "" : "s"} •{" "}
+              <button
+                type="button"
+                onClick={onOpenMemoryTab}
+                className="font-semibold text-teal-800 underline-offset-2 hover:underline"
+              >
+                {memoriesCount} Care Memor{memoriesCount === 1 ? "y" : "ies"}
+              </button>{" "}
+              • Master Lab Matrix • Weight &amp; Care Plan
               {savedTrendCount > 0
-                ? ` • ${savedTrendCount} Saved Trend Artifact${
+                ? ` • ${savedTrendCount} Trend Artifact${
                     savedTrendCount === 1 ? "" : "s"
                   }`
                 : ""}
@@ -421,6 +458,25 @@ export function CareChatView({
                           )}
                         </button>
                       </div>
+
+                      {msg.learnedMemories && msg.learnedMemories.length > 0 && (
+                        <div className="flex flex-wrap items-center gap-1.5 rounded-lg border border-teal-200 bg-teal-50/70 px-2.5 py-1.5 text-[11px] text-teal-950">
+                          <BookMarked className="h-3.5 w-3.5 shrink-0 text-teal-700" />
+                          <span className="font-semibold">
+                            Curated into Care Memory:
+                          </span>
+                          {msg.learnedMemories.map((lm) => (
+                            <button
+                              key={lm.id}
+                              type="button"
+                              onClick={onOpenMemoryTab}
+                              className="rounded bg-white px-1.5 py-0.5 font-medium text-teal-900 ring-1 ring-teal-200 hover:bg-teal-100"
+                            >
+                              {lm.title}
+                            </button>
+                          ))}
+                        </div>
+                      )}
 
                       {msg.citations && msg.citations.length > 0 && (
                         <div className="flex flex-wrap items-center gap-1.5">

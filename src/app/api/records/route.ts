@@ -139,6 +139,23 @@ export async function POST(req: NextRequest) {
       rawTitle ||
       (fileName ? fileName.replace(/\.[^/.]+$/, "").replace(/[_-]+/g, " ") : "Medical Report");
 
+    const pinnedMemories = (db.memoryArtifacts ?? [])
+      .filter((m) => m.pinned)
+      .slice(0, 8)
+      .map((m) => `${m.title}: ${m.content}`)
+      .join(" | ");
+    const enrichedSettings = pinnedMemories
+      ? {
+          ...db.settings,
+          diagnosisContext: [
+            db.settings.diagnosisContext,
+            `Pinned Care Memories: ${pinnedMemories}`,
+          ]
+            .filter(Boolean)
+            .join("\n"),
+        }
+      : db.settings;
+
     const {
       analysis,
       finalRawText,
@@ -148,7 +165,7 @@ export async function POST(req: NextRequest) {
       embeddingModel,
       warning,
     } = await analyzeRecordHybrid({
-      settings: db.settings,
+      settings: enrichedSettings,
       mode,
       title,
       category,

@@ -5,10 +5,18 @@ import {
   generateId,
   getGeminiApiKey,
   readDatabase,
+  syncMemoryMarkdownArtifact,
+  writeDatabase,
 } from "@/lib/store";
 import { rankRecordsForQuery } from "@/lib/ai/retrieval";
 import { answerCareQuestion } from "@/lib/ai/orchestrator";
-import type { ChatCitation, ChatMessage, PrivacyMode } from "@/lib/types";
+import { learnMemoriesFromChatTurn } from "@/lib/ai/memory";
+import type {
+  ChatCitation,
+  ChatMessage,
+  MemoryCategory,
+  PrivacyMode,
+} from "@/lib/types";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -26,6 +34,7 @@ export async function POST(req: NextRequest) {
     let recordId: string | undefined;
     let thinkingLevel: "medium" | "high" | "xhigh" = "high";
     let enableWebSearch = false;
+    let autoLearnMemory = true;
     let attachment:
       | { buffer: Buffer; mimeType: string; fileName: string }
       | undefined;
@@ -40,6 +49,7 @@ export async function POST(req: NextRequest) {
         thinkingLevel = rawThink;
       }
       enableWebSearch = String(fd.get("enableWebSearch") ?? "false") === "true";
+      autoLearnMemory = String(fd.get("autoLearnMemory") ?? "true") !== "false";
 
       const file = fd.get("file");
       if (file && file instanceof File && file.size > 0) {
@@ -67,6 +77,7 @@ export async function POST(req: NextRequest) {
         recordId?: string;
         thinkingLevel?: "medium" | "high" | "xhigh";
         enableWebSearch?: boolean;
+        autoLearnMemory?: boolean;
       };
       question = String(body.question ?? "").trim();
       modeInput = body.mode;
@@ -79,6 +90,7 @@ export async function POST(req: NextRequest) {
         thinkingLevel = body.thinkingLevel;
       }
       enableWebSearch = Boolean(body.enableWebSearch);
+      autoLearnMemory = body.autoLearnMemory !== false;
     }
 
     if (!question && !attachment) {
@@ -135,6 +147,39 @@ export async function POST(req: NextRequest) {
       score: r.score,
     }));
 
+    // Auto-learn durable care memories from this conversation turn when enabled
+    let learnedSummaries:
+      | Array<{ id: string; title: string; category: MemoryCategory }>
+      | undefined;
+
+    if (autoLearnMemory && apiKey && privacyPath === "cloud") {
+      try {
+        const newlyLearned = await learnMemoriesFromChatTurn({
+          apiKey,
+          patientName: db.settings.patientName,
+          userMessage: effectiveQuestion,
+          assistantMessage: answer,
+          existingMemories: db.memoryArtifacts ?? [],
+        });
+        if (newlyLearned.length > 0) {
+          const latestDb = await readDatabase();
+          latestDb.memoryArtifacts = [
+            ...newlyLearned,
+            ...(latestDb.memoryArtifacts ?? []),
+          ];
+          await writeDatabase(latestDb);
+          await syncMemoryMarkdownArtifact(latestDb);
+          learnedSummaries = newlyLearned.map((m) => ({
+            id: m.id,
+            title: m.title,
+            category: m.category,
+          }));
+        }
+      } catch (memErr) {
+        console.warn("Auto-learn memory skipped:", memErr);
+      }
+    }
+
     const now = new Date().toISOString();
     const userMsg: ChatMessage = {
       id: generateId("msg"),
@@ -153,15 +198,18 @@ export async function POST(req: NextRequest) {
       thinkingLevel: privacyPath === "cloud" ? thinkingLevel : undefined,
       searchGrounded: privacyPath === "cloud" ? enableWebSearch : false,
       contextSummary,
+      learnedMemories: learnedSummaries,
       citations,
       webCitations: webCitations.length > 0 ? webCitations : undefined,
     };
 
     const allMessages = await appendChatMessages([userMsg, assistantMsg]);
+    const refreshedDb = await readDatabase();
 
     return NextResponse.json({
       message: assistantMsg,
       messages: allMessages,
+      memories: refreshedDb.memoryArtifacts ?? [],
     });
   } catch (err) {
     console.error("POST /api/chat failed:", err);

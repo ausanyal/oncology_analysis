@@ -7,7 +7,9 @@ import type {
   ChatMessage,
   DatabaseState,
   MedicalRecord,
+  MemoryArtifact,
 } from "./types";
+import { MEMORY_CATEGORY_LABELS } from "./types";
 import {
   gcsDeleteObject,
   gcsDownloadObject,
@@ -21,6 +23,7 @@ const DB_FILE = path.join(DATA_DIR, "baba-care-db.json");
 const ENV_LOCAL_FILE = path.join(process.cwd(), ".env.local");
 
 const GCS_DB_OBJECT = "db/baba-care-db.json";
+const GCS_MEMORY_MD_OBJECT = "memory/care-memory.md";
 const GCS_UPLOADS_PREFIX = "uploads/";
 
 export const DEFAULT_CARE_PLAN: CarePlanState = {
@@ -95,6 +98,9 @@ function hydrateDatabase(parsed: Partial<DatabaseState>): DatabaseState {
         }
       : { ...DEFAULT_CARE_PLAN },
     trendsCache: parsed.trendsCache ?? {},
+    memoryArtifacts: Array.isArray(parsed.memoryArtifacts)
+      ? parsed.memoryArtifacts
+      : [],
   };
 }
 
@@ -106,7 +112,75 @@ function createInitialDatabase(): DatabaseState {
     chatMessages: [],
     carePlan: { ...DEFAULT_CARE_PLAN },
     trendsCache: {},
+    memoryArtifacts: [],
   };
+}
+
+export function renderCareMemoryMarkdown(
+  patientName: string,
+  memories: MemoryArtifact[]
+): string {
+  const lines: string[] = [
+    `# Curated Care Memory — ${patientName}`,
+    `_Last updated: ${new Date().toISOString()}_`,
+    "",
+  ];
+  if (memories.length === 0) {
+    lines.push("No curated memories saved yet.");
+    return lines.join("\n");
+  }
+
+  const ordered = [...memories].sort((a, b) => {
+    if (a.pinned !== b.pinned) return a.pinned ? -1 : 1;
+    return b.updatedAt.localeCompare(a.updatedAt);
+  });
+
+  const grouped = new Map<string, MemoryArtifact[]>();
+  for (const m of ordered) {
+    const label = MEMORY_CATEGORY_LABELS[m.category] || m.category;
+    const list = grouped.get(label) ?? [];
+    list.push(m);
+    grouped.set(label, list);
+  }
+
+  for (const [groupLabel, items] of grouped.entries()) {
+    lines.push(`## ${groupLabel}`);
+    lines.push("");
+    for (const item of items) {
+      lines.push(
+        `- ${item.pinned ? "**[PINNED]** " : ""}**${item.title}:** ${item.content} _(source: ${item.source}, updated ${item.updatedAt.slice(0, 10)})_`
+      );
+    }
+    lines.push("");
+  }
+
+  return lines.join("\n");
+}
+
+export async function syncMemoryMarkdownArtifact(
+  state: DatabaseState
+): Promise<void> {
+  const md = renderCareMemoryMarkdown(
+    state.settings.patientName,
+    state.memoryArtifacts ?? []
+  );
+  const bucket = getConfiguredGcsBucket();
+  if (bucket) {
+    try {
+      await gcsUploadObject(bucket, GCS_MEMORY_MD_OBJECT, md, "text/markdown");
+    } catch (err) {
+      console.warn("Memory markdown sync warning:", err);
+    }
+    return;
+  }
+
+  try {
+    const memDir = path.join(DATA_DIR, "memory");
+    await fs.mkdir(memDir, { recursive: true });
+    await fs.writeFile(path.join(memDir, "care-memory.md"), md, "utf-8");
+  } catch {
+    // Ignore local write issues in read-only runtimes
+  }
 }
 
 export async function readDatabase(): Promise<DatabaseState> {

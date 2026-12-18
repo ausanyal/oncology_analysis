@@ -3,6 +3,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
   Activity,
+  BookMarked,
   ClipboardList,
   ClipboardPlus,
   Cloud,
@@ -26,6 +27,7 @@ import {
   type AppSettings,
   type CarePlanState,
   type ChatMessage,
+  type MemoryArtifact,
   type RecordCategory,
   type SystemHealth,
   type TrendSynthesis,
@@ -38,8 +40,9 @@ import { LabTrendsView } from "./LabTrendsView";
 import { CareChatView } from "./CareChatView";
 import { VisitPrepView } from "./VisitPrepView";
 import { CarePlanView } from "./CarePlanView";
+import { CareMemoryView } from "./CareMemoryView";
 
-type ActiveView = "care" | "records" | "chat" | "trends" | "visit";
+type ActiveView = "care" | "records" | "chat" | "trends" | "memory" | "visit";
 
 const FALLBACK_SETTINGS: AppSettings = {
   patientName: "Baba",
@@ -67,6 +70,7 @@ export function BabaCareApp() {
   const [trendsCache, setTrendsCache] = useState<
     Partial<Record<TrendTrack, TrendSynthesis>>
   >({});
+  const [memories, setMemories] = useState<MemoryArtifact[]>([]);
   const [loading, setLoading] = useState(true);
 
   const [searchQuery, setSearchQuery] = useState("");
@@ -99,13 +103,15 @@ export function BabaCareApp() {
 
   const loadAll = useCallback(async () => {
     try {
-      const [recRes, setRes, chatRes, careRes, trendRes] = await Promise.all([
-        fetch("/api/records"),
-        fetch("/api/settings"),
-        fetch("/api/chat"),
-        fetch("/api/care"),
-        fetch("/api/trends"),
-      ]);
+      const [recRes, setRes, chatRes, careRes, trendRes, memRes] =
+        await Promise.all([
+          fetch("/api/records"),
+          fetch("/api/settings"),
+          fetch("/api/chat"),
+          fetch("/api/care"),
+          fetch("/api/trends"),
+          fetch("/api/memory"),
+        ]);
       const recData = (await recRes.json()) as { records?: ClientRecord[] };
       const setData = (await setRes.json()) as {
         settings?: AppSettings;
@@ -115,6 +121,9 @@ export function BabaCareApp() {
       const careData = (await careRes.json()) as { carePlan?: CarePlanState };
       const trendData = (await trendRes.json()) as {
         trendsCache?: Partial<Record<TrendTrack, TrendSynthesis>>;
+      };
+      const memData = (await memRes.json()) as {
+        memories?: MemoryArtifact[];
       };
 
       const list = recData.records ?? [];
@@ -126,6 +135,7 @@ export function BabaCareApp() {
       if (setData.health) setHealth(setData.health);
       if (careData.carePlan) setCarePlan(careData.carePlan);
       if (trendData.trendsCache) setTrendsCache(trendData.trendsCache);
+      if (Array.isArray(memData.memories)) setMemories(memData.memories);
       setChatMessages(chatData.messages ?? []);
     } finally {
       setLoading(false);
@@ -375,6 +385,12 @@ export function BabaCareApp() {
               label: "Trends & Progression",
               icon: Activity,
               badge: 0,
+            },
+            {
+              id: "memory",
+              label: "Care Memory",
+              icon: BookMarked,
+              badge: memories.length,
             },
             {
               id: "visit",
@@ -715,15 +731,28 @@ export function BabaCareApp() {
               geminiModel={settings.geminiModel}
               isCloudRun={isCloudRun}
               recordsCount={records.length}
+              memoriesCount={memories.length}
               trendsCache={trendsCache}
               messages={chatMessages}
               defaultMode={settings.defaultMode}
               scopedRecord={scopedChatRecord}
               onClearScopedRecord={() => setScopedChatRecord(null)}
               onMessagesChange={setChatMessages}
+              onMemoriesChange={setMemories}
               onJumpToRecord={(recId) => {
                 setSelectedId(recId);
                 setActiveView("records");
+              }}
+              onOpenMemoryTab={() => setActiveView("memory")}
+            />
+          ) : activeView === "memory" ? (
+            <CareMemoryView
+              patientName={settings.patientName}
+              memories={memories}
+              gcsBucket={health?.storage.bucket ?? null}
+              onMemoriesUpdated={(next, msg) => {
+                setMemories(next);
+                if (msg) showToast(msg);
               }}
             />
           ) : activeView === "trends" ? (
