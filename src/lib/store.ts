@@ -48,7 +48,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   oncologistName: "",
   nextAppointmentDate: "",
   defaultMode: "hybrid",
-  geminiModel: "gemini-4-hydrogen",
+  geminiModel: "gemini-4-neon",
   ollamaBaseUrl: "http://localhost:11434",
   ollamaModel: "medgemma2:e4b",
   useGeminiEmbeddings: true,

@@ -419,14 +419,14 @@ export function SettingsDialog({
                 }
                 className="w-full rounded-lg border border-stone-300 bg-white px-3 py-1.5 text-xs text-slate-900"
               >
-                <option value="gemini-4-hydrogen">
-                  gemini-4-hydrogen (Fast &amp; balanced — recommended)
-                </option>
                 <option value="gemini-4-neon">
-                  gemini-4-neon (Flagship reasoning)
+                  gemini-4-neon (Flagship reasoning — recommended)
                 </option>
                 <option value="gemini-4-carbon">
                   gemini-4-carbon (Deepest complex synthesis)
+                </option>
+                <option value="gemini-4-hydrogen">
+                  gemini-4-hydrogen (Fast &amp; cost-efficient)
                 </option>
               </select>
             </div>
