@@ -94,6 +94,7 @@ function hydrateDatabase(parsed: Partial<DatabaseState>): DatabaseState {
             : [],
         }
       : { ...DEFAULT_CARE_PLAN },
+    trendsCache: parsed.trendsCache ?? {},
   };
 }
 
@@ -104,6 +105,7 @@ function createInitialDatabase(): DatabaseState {
     records: [],
     chatMessages: [],
     carePlan: { ...DEFAULT_CARE_PLAN },
+    trendsCache: {},
   };
 }
 

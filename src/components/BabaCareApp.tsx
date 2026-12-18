@@ -28,6 +28,8 @@ import {
   type ChatMessage,
   type RecordCategory,
   type SystemHealth,
+  type TrendSynthesis,
+  type TrendTrack,
 } from "@/lib/types";
 import { UploadDialog } from "./UploadDialog";
 import { SettingsDialog } from "./SettingsDialog";
@@ -62,6 +64,9 @@ export function BabaCareApp() {
   const [settings, setSettings] = useState<AppSettings>(FALLBACK_SETTINGS);
   const [health, setHealth] = useState<SystemHealth | null>(null);
   const [carePlan, setCarePlan] = useState<CarePlanState | null>(null);
+  const [trendsCache, setTrendsCache] = useState<
+    Partial<Record<TrendTrack, TrendSynthesis>>
+  >({});
   const [loading, setLoading] = useState(true);
 
   const [searchQuery, setSearchQuery] = useState("");
@@ -94,11 +99,12 @@ export function BabaCareApp() {
 
   const loadAll = useCallback(async () => {
     try {
-      const [recRes, setRes, chatRes, careRes] = await Promise.all([
+      const [recRes, setRes, chatRes, careRes, trendRes] = await Promise.all([
         fetch("/api/records"),
         fetch("/api/settings"),
         fetch("/api/chat"),
         fetch("/api/care"),
+        fetch("/api/trends"),
       ]);
       const recData = (await recRes.json()) as { records?: ClientRecord[] };
       const setData = (await setRes.json()) as {
@@ -107,6 +113,9 @@ export function BabaCareApp() {
       };
       const chatData = (await chatRes.json()) as { messages?: ChatMessage[] };
       const careData = (await careRes.json()) as { carePlan?: CarePlanState };
+      const trendData = (await trendRes.json()) as {
+        trendsCache?: Partial<Record<TrendTrack, TrendSynthesis>>;
+      };
 
       const list = recData.records ?? [];
       setRecords(list);
@@ -116,6 +125,7 @@ export function BabaCareApp() {
       if (setData.settings) setSettings(setData.settings);
       if (setData.health) setHealth(setData.health);
       if (careData.carePlan) setCarePlan(careData.carePlan);
+      if (trendData.trendsCache) setTrendsCache(trendData.trendsCache);
       setChatMessages(chatData.messages ?? []);
     } finally {
       setLoading(false);
@@ -362,7 +372,7 @@ export function BabaCareApp() {
             },
             {
               id: "trends",
-              label: "Lab Trends & Timeline",
+              label: "Trends & Progression",
               icon: Activity,
               badge: 0,
             },
@@ -715,10 +725,16 @@ export function BabaCareApp() {
           ) : activeView === "trends" ? (
             <LabTrendsView
               records={records}
+              trendsCache={trendsCache}
+              onTrendsCacheUpdated={(next) => {
+                setTrendsCache(next);
+                showToast("Longitudinal AI trend synthesis saved.");
+              }}
               onSelectRecord={(recId) => {
                 setSelectedId(recId);
                 setActiveView("records");
               }}
+              onOpenUpload={(cat) => openUploadFor(cat)}
             />
           ) : (
             <VisitPrepView

@@ -133,12 +133,34 @@ export interface CarePlanState {
   methotrexateLog: MethotrexateLog[];
 }
 
+export type TrendTrack = "lab_report" | "imaging" | "visit_summary";
+
+export interface TrendDeltaItem {
+  period: string;
+  headline: string;
+  changes: string[];
+}
+
+export interface TrendSynthesis {
+  track: TrendTrack;
+  overallTrajectory: string;
+  keyShifts: string[];
+  incrementalTimeline: TrendDeltaItem[];
+  watchOuts: string[];
+  doctorQuestions: string[];
+  recordIds: string[];
+  generatedAt: string;
+  modelUsed: string;
+  privacyPath: "local" | "cloud";
+}
+
 export interface DatabaseState {
   version: number;
   settings: AppSettings;
   records: MedicalRecord[];
   chatMessages: ChatMessage[];
   carePlan?: CarePlanState;
+  trendsCache?: Partial<Record<TrendTrack, TrendSynthesis>>;
 }
 
 export interface SystemHealth {
