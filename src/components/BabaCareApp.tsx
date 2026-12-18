@@ -366,7 +366,7 @@ export function BabaCareApp() {
             },
             {
               id: "chat",
-              label: "Ask About Records",
+              label: "Neon Copilot",
               icon: MessageSquareText,
               badge: chatMessages.length > 0 ? Math.floor(chatMessages.length / 2) : 0,
             },
@@ -712,6 +712,10 @@ export function BabaCareApp() {
           ) : activeView === "chat" ? (
             <CareChatView
               patientName={settings.patientName}
+              geminiModel={settings.geminiModel}
+              isCloudRun={isCloudRun}
+              recordsCount={records.length}
+              trendsCache={trendsCache}
               messages={chatMessages}
               defaultMode={settings.defaultMode}
               scopedRecord={scopedChatRecord}

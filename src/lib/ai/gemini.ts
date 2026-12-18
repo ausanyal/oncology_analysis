@@ -1,5 +1,5 @@
 import { GoogleGenAI } from "@google/genai";
-import type { GeminiModelId, RecordAnalysis } from "../types";
+import type { GeminiModelId, RecordAnalysis, WebCitation } from "../types";
 import {
   ANALYSIS_JSON_SCHEMA,
   MEDICAL_SYSTEM_INSTRUCTION,
@@ -23,6 +23,10 @@ interface InteractionCreatePayload {
   system_instruction: string;
   input: string | Array<Record<string, unknown>>;
   store: boolean;
+  generation_config?: {
+    thinking_level?: "low" | "medium" | "high" | "xhigh";
+  };
+  tools?: Array<{ type: "google_search" }>;
   response_format?: {
     type: "text";
     mime_type: "application/json";
@@ -30,26 +34,72 @@ interface InteractionCreatePayload {
   };
 }
 
+interface InteractionResult {
+  text: string;
+  webCitations: WebCitation[];
+}
+
+function extractWebCitationsFromResponse(data: Record<string, unknown>): WebCitation[] {
+  const seen = new Set<string>();
+  const citations: WebCitation[] = [];
+
+  const pushCitation = (title: unknown, url: unknown) => {
+    const u = typeof url === "string" ? url.trim() : "";
+    if (!u || seen.has(u)) return;
+    seen.add(u);
+    citations.push({
+      title:
+        typeof title === "string" && title.trim()
+          ? title.trim()
+          : u.replace(/^https?:\/\//, "").slice(0, 60),
+      url: u,
+    });
+  };
+
+  const steps = Array.isArray(data.steps) ? data.steps : [];
+  for (const step of steps) {
+    if (!step || typeof step !== "object") continue;
+    const content = Array.isArray((step as Record<string, unknown>).content)
+      ? ((step as Record<string, unknown>).content as Array<Record<string, unknown>>)
+      : [];
+    for (const part of content) {
+      const annotations = Array.isArray(part.annotations)
+        ? (part.annotations as Array<Record<string, unknown>>)
+        : [];
+      for (const ann of annotations) {
+        if (ann.type === "url_citation" || ann.url) {
+          pushCitation(ann.title, ann.url);
+        }
+      }
+    }
+  }
+
+  return citations.slice(0, 8);
+}
+
 /**
- * Calls the Gemini Interactions API for Gemini 4 models (`gemini-4-hydrogen`, `gemini-4-neon`, `gemini-4-carbon`).
+ * Calls the Gemini Interactions API for Gemini 4 models (`gemini-4-neon`, `gemini-4-carbon`, `gemini-4-hydrogen`).
  * Uses SDK `ai.interactions.create` when available (@google/genai >= 3.x), and falls back seamlessly
  * to the official v1 Interactions REST endpoint when running on @google/genai 1.x.
  */
 async function createGeminiInteraction(
   apiKey: string,
   payload: InteractionCreatePayload
-): Promise<string> {
+): Promise<InteractionResult> {
   const ai = createClient(apiKey) as unknown as {
     interactions?: {
       create: (
         body: InteractionCreatePayload
-      ) => Promise<{ output_text?: string | null }>;
+      ) => Promise<Record<string, unknown> & { output_text?: string | null }>;
     };
   };
 
   if (ai.interactions && typeof ai.interactions.create === "function") {
     const res = await ai.interactions.create(payload);
-    return res.output_text ?? "";
+    return {
+      text: res.output_text ?? "",
+      webCitations: extractWebCitationsFromResponse(res),
+    };
   }
 
   const res = await fetch(INTERACTIONS_ENDPOINT, {
@@ -68,7 +118,7 @@ async function createGeminiInteraction(
     );
   }
 
-  const data = (await res.json()) as {
+  const data = (await res.json()) as Record<string, unknown> & {
     output_text?: string;
     outputs?: Array<{ type?: string; text?: string }>;
     steps?: Array<{
@@ -77,8 +127,10 @@ async function createGeminiInteraction(
     }>;
   };
 
+  const webCitations = extractWebCitationsFromResponse(data);
+
   if (typeof data.output_text === "string" && data.output_text.trim()) {
-    return data.output_text;
+    return { text: data.output_text, webCitations };
   }
 
   if (Array.isArray(data.steps)) {
@@ -92,17 +144,17 @@ async function createGeminiInteraction(
         }
       }
     }
-    if (texts.length > 0) return texts.join("");
+    if (texts.length > 0) return { text: texts.join(""), webCitations };
   }
 
   if (Array.isArray(data.outputs)) {
     const texts = data.outputs
       .filter((o) => o.type === "text" && typeof o.text === "string")
       .map((o) => o.text as string);
-    if (texts.length > 0) return texts.join("");
+    if (texts.length > 0) return { text: texts.join(""), webCitations };
   }
 
-  return "";
+  return { text: "", webCitations };
 }
 
 export async function analyzeDocumentWithGemini(params: {
@@ -156,11 +208,14 @@ export async function analyzeDocumentWithGemini(params: {
   });
 
   // Always pass store: false so sensitive medical documents are not retained server-side
-  const outputText = await createGeminiInteraction(params.apiKey, {
+  const { text: outputText } = await createGeminiInteraction(params.apiKey, {
     model: params.model,
     system_instruction: MEDICAL_SYSTEM_INSTRUCTION,
     input: inputBlocks,
     store: false,
+    generation_config: {
+      thinking_level: params.model === "gemini-4-carbon" ? "medium" : "high",
+    },
     response_format: {
       type: "text",
       mime_type: "application/json",
@@ -278,34 +333,72 @@ export async function answerQuestionWithGemini(params: {
   question: string;
   contextText: string;
   history: Array<{ role: "user" | "assistant"; content: string }>;
-}): Promise<string> {
+  thinkingLevel?: "medium" | "high" | "xhigh";
+  enableWebSearch?: boolean;
+  attachment?: { buffer: Buffer; mimeType: string; fileName: string };
+}): Promise<{ answer: string; webCitations: WebCitation[] }> {
   const historySnippet = params.history
-    .slice(-6)
+    .slice(-8)
     .map((m) => `${m.role === "user" ? "Family" : "Assistant"}: ${m.content}`)
     .join("\n\n");
 
   const prompt = [
-    `Patient: ${params.patientName}`,
-    params.diagnosisContext?.trim()
-      ? `Care Context: ${params.diagnosisContext.trim()}`
-      : "",
-    `\n--- RELEVANT MEDICAL RECORDS (GROUND TRUTH) ---\n${params.contextText}`,
-    historySnippet ? `\n--- RECENT CONVERSATION ---\n${historySnippet}` : "",
-    `\n--- FAMILY QUESTION ---\n${params.question}`,
-    `\nAnswer warmly, clearly, and accurately based strictly on the records above. Cite specific report titles and dates inline (e.g., [Report Title, YYYY-MM-DD]). If the records do not contain enough information to answer part of the question, state that clearly and suggest what to ask ${params.patientName}'s oncologist.`,
+    `You have access to the COMPLETE longitudinal oncology chart, lab matrix, care plan, and saved trend artifacts for ${params.patientName}.`,
+    `Cross-reference across ALL uploaded documents (blood panels, PET-CT scans, discharge summaries, biopsy/NGS reports, weight logs, and active medications) whenever helpful — do not look at any single number in isolation.`,
+    `\n${params.contextText}`,
+    historySnippet ? `\n=== RECENT CONVERSATION ===\n${historySnippet}` : "",
+    `\n=== FAMILY QUESTION ===\n${params.question}`,
+    `\nRESPONSE GUIDELINES:
+- Structure your answer cleanly using short headings and bullet points (Markdown).
+- Lead with a clear, calm direct takeaway before diving into details.
+- Cite exact report titles and dates inline (e.g., [Ga-68 FAPI PET-CT Scan, 2026-12-03]) for every clinical claim or lab value.
+- Highlight cross-document patterns (e.g., comparing lab trends over time, connecting imaging findings to symptoms/labs, or checking medication/weight safety interactions).
+- End with 2–3 concrete, actionable follow-up questions to verify with ${params.patientName}'s oncology team if relevant.`,
   ]
     .filter(Boolean)
     .join("\n");
 
-  const outputText = await createGeminiInteraction(params.apiKey, {
+  let input: string | Array<Record<string, unknown>> = prompt;
+  if (params.attachment) {
+    const blocks: Array<Record<string, unknown>> = [];
+    if (params.attachment.mimeType === "application/pdf") {
+      blocks.push({
+        type: "document",
+        data: params.attachment.buffer.toString("base64"),
+        mime_type: "application/pdf",
+      });
+    } else if (params.attachment.mimeType.startsWith("image/")) {
+      blocks.push({
+        type: "image",
+        data: params.attachment.buffer.toString("base64"),
+        mime_type: params.attachment.mimeType,
+      });
+    }
+    blocks.push({
+      type: "text",
+      text: `(User attached a live file in this chat turn: ${params.attachment.fileName})\n\n${prompt}`,
+    });
+    input = blocks;
+  }
+
+  const effectiveThinking =
+    params.model === "gemini-4-carbon" && params.thinkingLevel === "xhigh"
+      ? "high"
+      : params.thinkingLevel ?? "high";
+
+  const { text, webCitations } = await createGeminiInteraction(params.apiKey, {
     model: params.model,
     system_instruction: MEDICAL_SYSTEM_INSTRUCTION,
-    input: prompt,
+    input,
     store: false,
+    generation_config: { thinking_level: effectiveThinking },
+    tools: params.enableWebSearch ? [{ type: "google_search" }] : undefined,
   });
 
-  return (
-    outputText.trim() ||
-    "I could not generate a response right now. Please try again."
-  );
+  return {
+    answer:
+      text.trim() ||
+      "I could not generate a response right now. Please try again.",
+    webCitations,
+  };
 }

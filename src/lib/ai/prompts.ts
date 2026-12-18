@@ -99,21 +99,30 @@ export const ANALYSIS_JSON_SCHEMA = {
 };
 
 const CATEGORY_SPECIFIC_GUIDANCE: Record<string, string> = {
-  lab_report: `BLOOD REPORT EXTRACTION INSTRUCTIONS:
+  lab_report: `BLOOD REPORT EXTRACTION & ONCOLOGY SCREENING INSTRUCTIONS:
 - Read ALL pages of this lab panel carefully (CBC, Differential / Absolute Counts, Liver Function Test / LFT, Renal Function Test / KFT & Electrolytes, Lipase, Thyroid Profile T3/T4/TSH, Morning Cortisol, Iron/Ferritin, Tumor Markers).
 - Use consistent canonical marker names in labValues so cross-date trends match cleanly:
   "Hemoglobin", "PCV", "RBC", "RDW-CV", "WBC (TLC)", "ANC (Neutrophils)", "Lymphocytes (Abs)", "Eosinophils (Abs)", "NLR", "Platelets", "Total Bilirubin", "ALT (SGPT)", "AST (SGOT)", "Alkaline Phosphatase", "Total Protein", "Albumin", "Creatinine", "eGFR", "Urea", "BUN", "Calcium", "Sodium", "Potassium", "Lipase", "Total T3", "Total T4", "TSH", "Morning Cortisol", "Ferritin", "CEA".
-- Include EVERY out-of-range value AND the core oncology monitoring markers (Hemoglobin, WBC/TLC, ANC, Eosinophils, Platelets, ALT, AST, Albumin, Creatinine, eGFR, Calcium, Sodium, Potassium, Lipase, TSH, Morning Cortisol) even when normal.
-- In plainSummary, summarize blood counts (infection/bleeding readiness), liver/kidney safety, electrolytes, and immunotherapy monitoring markers (Lipase, TSH, Cortisol, Eosinophils).`,
+- Include EVERY out-of-range value AND all core oncology monitoring markers even when normal.
+- CLINICAL ONCOLOGY SCREENING (include in keyFindings & doctorQuestions where relevant):
+  1. Infection & bleeding safety: Check ANC (neutropenia threshold < 1.5 / severe < 0.5), WBC, Platelets, and Hemoglobin/anemia.
+  2. Immunotherapy-related Adverse Event (irAE) screen: Explicitly comment on Lipase (pancreatitis screen), TSH/T3/T4 (thyroiditis/hypothyroidism — note isolated low T3 can occur in elderly/recovery), Morning Cortisol (adrenal/pituitary screen), LFTs (immune hepatitis — note De Ritis AST/ALT ratio has minimal clinical significance if both AST and ALT are within reference range), and Eosinophils (mild eosinophilia can accompany checkpoint inhibitor immune activity or allergy — worth mentioning calmly to the oncologist).
+  3. Renal & systemic therapy clearance: Note Creatinine, eGFR, Albumin, and Electrolytes (Sodium, Calcium, Potassium). For elderly or low-body-weight patients, gently note that actual renal clearance for renally cleared drugs (like weekly Methotrexate) should be confirmed by the oncologist rather than relying on serum creatinine alone.`,
 
-  imaging: `PET-CT / IMAGING SCAN EXTRACTION INSTRUCTIONS:
-- Identify scan modality (e.g., F18 FDG PET-CT vs Ga-68 FAPI PET-CT vs CT/MRI) and comparison scan date.
-- Highlight clearly in plainSummary: overall disease status (e.g., No Evidence of Disease / complete response / partial response / stable / progression), surgical bed/anastomosis status, previously involved lymph nodes (size & SUV/tracer avidity), organ/skeleton status, and any actionable non-cancer findings (e.g., gastritis/stomach inflammation, lung post-infective changes, osteopenia).
-- In labValues, extract any baseline Serum Creatinine, FBS (blood sugar), and key target lymph node or lesion measurements (mm/cm) and SUVmax values.`,
+  imaging: `PET-CT / IMAGING SCAN EXTRACTION & ONCOLOGY INTERPRETATION INSTRUCTIONS:
+- Identify exact scan modality (e.g., F18 FDG PET-CT vs Ga-68 FAPI PET-CT vs contrast CT/MRI) and prior comparison scan date.
+- TRACER CAVEAT: Never directly equate raw FDG SUVmax against Ga-68 FAPI tracer uptake across different scan modalities; note FAPI's high sensitivity in urothelial/sarcomatoid/pelvic areas without urinary FDG glare.
+- Structure plainSummary & keyFindings clearly into:
+  1. Overall oncology status (e.g., Complete Metabolic Response / No Evidence of Disease / Partial Response / Stable / Progression per RECIST 1.1 / PERCIST concepts in plain English).
+  2. Surgical bed, anastomoses, and previously involved lymph nodes (exact mm/cm measurements and tracer/FDG avidity compared with prior scan).
+  3. Distant organs & skeleton (brain, lungs, liver, adrenals, bones).
+  4. Benign/reactive nodes vs actionable non-cancer findings (e.g., stomach mucosal inflammation/gastritis, oral/buccal inflammation, lung interstitial/post-infective changes or pneumonitis watch-outs, thyroiditis, osteopenia).
+  5. Note harmless speech-to-text template artifacts if clearly contradictory (e.g., mentioning a urinary bladder when an ileal conduit is already described).
+- In labValues, extract baseline Serum Creatinine, FBS (blood sugar), and key target lymph node/lesion dimensions (mm/cm) and SUVmax values.`,
 
-  visit_summary: `DISCHARGE SUMMARY EXTRACTION INSTRUCTIONS:
-- Extract admission/discharge dates, hospital, primary oncologist, diagnosis/staging, treatment cycles completed, reason for admission or treatment hold, supportive care given, discharge weight (in kg), key discharge labs, and the active post-discharge medication plan.
-- Pay special attention to high-alert medication schedules (e.g., once-weekly oral medications like Methotrexate that must NEVER be taken daily), drug interactions, follow-up lab schedules, and emergency warning signs.
+  visit_summary: `DISCHARGE SUMMARY & INCREMENTAL CARE EXTRACTION INSTRUCTIONS:
+- Extract admission/discharge dates, hospital, primary oncologist, diagnosis/staging, cumulative treatment cycles completed (e.g., immunotherapy cycles, ADC/chemo cycles), reason for admission or treatment hold, CTCAE toxicity grades if mentioned (e.g., Grade 3 mucositis), supportive care given, discharge body weight (kg), key discharge labs, and the active post-discharge medication plan.
+- HIGH-ALERT SAFETY SCREEN: Explicitly flag once-weekly oral oncology medications (e.g., Methotrexate — strictly once weekly, NEVER daily), drug interactions (NSAIDs, trimethoprim-sulfamethoxazole/Septran/Bactrim, PPIs, anticoagulants/antiplatelets), folic acid clarification if applicable, weight-recalculation warnings if body weight dropped, follow-up lab schedules, and emergency warning signs.
 - Include Body Weight (kg) and key discharge lab results in labValues.`,
 };
 

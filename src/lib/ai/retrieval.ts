@@ -1,4 +1,11 @@
-import type { MedicalRecord } from "../types";
+import type {
+  CarePlanState,
+  DatabaseState,
+  MedicalRecord,
+  TrendSynthesis,
+  TrendTrack,
+} from "../types";
+import { normalizeMarker } from "../lab-normalize";
 import { embedQueryWithGemini } from "./gemini";
 
 export interface RankedRecord {
@@ -148,6 +155,181 @@ export async function rankRecordsForQuery(params: {
 
   scored.sort((a, b) => b.score - a.score);
   return scored.slice(0, wantsBroadSummary ? Math.max(topK, 8) : topK);
+}
+
+export function buildFullChartContext(params: {
+  db: DatabaseState;
+  rankedRecords: RankedRecord[];
+  scopedRecordId?: string;
+}): { contextText: string; contextSummary: string } {
+  const { db, rankedRecords, scopedRecordId } = params;
+  const sections: string[] = [];
+
+  // 1. Patient Profile & Active Care Plan (always included for complete clinical awareness)
+  const cp: CarePlanState | undefined = db.carePlan;
+  const profileLines = [
+    `=== PATIENT PROFILE & ACTIVE CARE PLAN ===`,
+    `Patient: ${db.settings.patientName}`,
+    db.settings.oncologistName
+      ? `Primary Oncologist: ${db.settings.oncologistName}`
+      : "",
+    db.settings.diagnosisContext
+      ? `Clinical Context: ${db.settings.diagnosisContext}`
+      : "",
+    db.settings.nextAppointmentDate
+      ? `Next Scheduled Appointment: ${db.settings.nextAppointmentDate}`
+      : "",
+    cp?.hospitalName ? `Hospital: ${cp.hospitalName}` : "",
+    cp?.activeRegimenSummary
+      ? `Active Maintenance Summary: ${cp.activeRegimenSummary}`
+      : "",
+    cp?.regimenPills?.length
+      ? `Active Regimen Status: ${cp.regimenPills.join(" | ")}`
+      : "",
+    cp?.weightLog?.length
+      ? `Weight Trajectory (chronological): ${cp.weightLog
+          .map(
+            (w) =>
+              `${w.date}: ${w.weightKg} kg${
+                w.appetiteNote ? ` (${w.appetiteNote})` : ""
+              }`
+          )
+          .join(" -> ")}`
+      : "",
+    cp?.methotrexateLog?.length
+      ? `Weekly Oral Medication Log: ${cp.methotrexateLog
+          .slice(0, 8)
+          .map(
+            (m) =>
+              `${m.sundayDate}: ${m.doseMg} mg (mouthClear=${m.mouthCheckedClear}${
+                m.note ? `, ${m.note}` : ""
+              })`
+          )
+          .join(" | ")}`
+      : "",
+  ].filter(Boolean);
+  sections.push(profileLines.join("\n"));
+
+  // 2. Master Longitudinal Lab & Measurement Matrix across ALL uploaded records
+  const allChronological = [...db.records].sort((a, b) =>
+    a.reportDate.localeCompare(b.reportDate)
+  );
+  const markerHistory = new Map<string, string[]>();
+  for (const rec of allChronological) {
+    for (const lab of rec.analysis.labValues) {
+      const canonical = normalizeMarker(lab.name);
+      const list = markerHistory.get(canonical.label) ?? [];
+      list.push(
+        `${rec.reportDate}: ${lab.value}${lab.unit ? ` ${lab.unit}` : ""} [${lab.status}${
+          lab.referenceRange ? `, ref ${lab.referenceRange}` : ""
+        }]`
+      );
+      markerHistory.set(canonical.label, list);
+    }
+  }
+  if (markerHistory.size > 0) {
+    const matrixLines = [
+      `=== MASTER LONGITUDINAL LAB & MEASUREMENT MATRIX (ALL UPLOADED REPORTS) ===`,
+    ];
+    for (const [label, entries] of markerHistory.entries()) {
+      matrixLines.push(`- ${label}: ${entries.join("  ->  ")}`);
+    }
+    sections.push(matrixLines.join("\n"));
+  }
+
+  // 3. Cached Longitudinal Trend Syntheses (Blood, PET-CT, Discharge artifacts)
+  const trends = db.trendsCache ?? {};
+  const trendEntries = (
+    ["lab_report", "imaging", "visit_summary"] as TrendTrack[]
+  )
+    .map((k) => [k, trends[k]] as [TrendTrack, TrendSynthesis | undefined])
+    .filter((pair): pair is [TrendTrack, TrendSynthesis] => Boolean(pair[1]));
+
+  if (trendEntries.length > 0) {
+    const trendLines = [`=== SAVED LONGITUDINAL TREND ARTIFACTS ===`];
+    for (const [track, syn] of trendEntries) {
+      trendLines.push(
+        `[${track} trend, ${syn.recordIds.length} reports]: ${syn.overallTrajectory}`
+      );
+      if (syn.keyShifts.length > 0) {
+        trendLines.push(`  Key Shifts: ${syn.keyShifts.join("; ")}`);
+      }
+      if (syn.watchOuts.length > 0) {
+        trendLines.push(`  Watch-Outs: ${syn.watchOuts.join("; ")}`);
+      }
+    }
+    sections.push(trendLines.join("\n"));
+  }
+
+  // 4. Complete Structured Index of EVERY Uploaded Document (zero blind spots in 1M-token Neon)
+  if (allChronological.length > 0 && !scopedRecordId) {
+    const allIndexLines = [
+      `=== COMPLETE CHART INDEX (${allChronological.length} UPLOADED DOCUMENTS) ===`,
+    ];
+    for (const rec of allChronological) {
+      allIndexLines.push(
+        `• [${rec.reportDate}] ${rec.title} (${rec.category}${
+          rec.facility ? `, ${rec.facility}` : ""
+        }): ${rec.analysis.plainSummary}`
+      );
+      if (rec.analysis.urgencyNote) {
+        allIndexLines.push(`  ! Alert: ${rec.analysis.urgencyNote}`);
+      }
+      if (rec.caregiverNotes) {
+        allIndexLines.push(`  Family Note: ${rec.caregiverNotes}`);
+      }
+    }
+    sections.push(allIndexLines.join("\n"));
+  }
+
+  // 5. Deep Verbatim Evidence for Top Semantically Matched Records (`gemini-embedding-2` + keyword)
+  const deepRecords = rankedRecords.slice(0, scopedRecordId ? 1 : 8);
+  if (deepRecords.length > 0) {
+    const evidenceBlocks = deepRecords.map(({ record }) => {
+      const findings = record.analysis.keyFindings
+        .map((f) => `  - ${f}`)
+        .join("\n");
+      const labs = record.analysis.labValues
+        .map(
+          (l) =>
+            `  - ${l.name}: ${l.value}${l.unit ? ` ${l.unit}` : ""} (Ref: ${
+              l.referenceRange || "N/A"
+            }, Status: ${l.status}${l.note ? `, ${l.note}` : ""})`
+        )
+        .join("\n");
+      return [
+        `--- DEEP RECORD: ${record.title} | Date: ${record.reportDate} | Category: ${record.category} ---`,
+        record.facility ? `Facility: ${record.facility}` : "",
+        record.doctorName ? `Doctor: ${record.doctorName}` : "",
+        findings ? `Key Findings:\n${findings}` : "",
+        labs ? `Extracted Values:\n${labs}` : "",
+        record.rawText
+          ? `Full Extracted Source Text:\n${record.rawText.slice(0, 8000)}`
+          : "",
+      ]
+        .filter(Boolean)
+        .join("\n");
+    });
+    sections.push(
+      `=== DEEP SOURCE EVIDENCE (TOP SEMANTICALLY MATCHED RECORDS) ===\n${evidenceBlocks.join(
+        "\n\n"
+      )}`
+    );
+  }
+
+  const summaryParts = [
+    scopedRecordId
+      ? "Focused Single Report + Care Profile"
+      : `Full Chart (${allChronological.length} reports)`,
+    markerHistory.size > 0 ? `${markerHistory.size} tracked markers` : "",
+    trendEntries.length > 0 ? `${trendEntries.length} trend artifact(s)` : "",
+    cp?.weightLog?.length ? "Weight & Care Plan" : "",
+  ].filter(Boolean);
+
+  return {
+    contextText: sections.join("\n\n"),
+    contextSummary: summaryParts.join(" • "),
+  };
 }
 
 export function buildGroundedContext(ranked: RankedRecord[]): string {

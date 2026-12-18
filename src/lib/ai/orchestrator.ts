@@ -1,7 +1,9 @@
 import type {
   AppSettings,
+  DatabaseState,
   PrivacyMode,
   RecordAnalysis,
+  WebCitation,
 } from "../types";
 import { getGeminiApiKey } from "../store";
 import {
@@ -16,7 +18,7 @@ import {
   checkOllamaHealth,
 } from "./medgemma";
 import type { RankedRecord } from "./retrieval";
-import { buildGroundedContext } from "./retrieval";
+import { buildFullChartContext, buildGroundedContext } from "./retrieval";
 
 function buildFallbackAnalysis(rawText: string, reason: string): RecordAnalysis {
   const preview = rawText.trim().slice(0, 420);
@@ -254,23 +256,41 @@ export async function analyzeRecordHybrid(params: {
 }
 
 export async function answerCareQuestion(params: {
+  db: DatabaseState;
   settings: AppSettings;
   mode: PrivacyMode;
   question: string;
   rankedRecords: RankedRecord[];
+  scopedRecordId?: string;
   history: Array<{ role: "user" | "assistant"; content: string }>;
+  thinkingLevel?: "medium" | "high" | "xhigh";
+  enableWebSearch?: boolean;
+  attachment?: { buffer: Buffer; mimeType: string; fileName: string };
 }): Promise<{
   answer: string;
   modelUsed: string;
   privacyPath: "local" | "cloud";
+  webCitations: WebCitation[];
+  contextSummary: string;
 }> {
   const apiKey = await getGeminiApiKey();
-  const ollamaHealth = await checkOllamaHealth(
-    params.settings.ollamaBaseUrl,
-    params.settings.ollamaModel
-  );
+  const isCloudRun = Boolean(process.env.K_SERVICE);
+  const ollamaHealth = isCloudRun
+    ? { reachable: false, modelInstalled: false }
+    : await checkOllamaHealth(
+        params.settings.ollamaBaseUrl,
+        params.settings.ollamaModel
+      );
   const ollamaReady = ollamaHealth.reachable && ollamaHealth.modelInstalled;
-  const contextText = buildGroundedContext(params.rankedRecords);
+
+  const { contextText: fullChartContext, contextSummary } =
+    buildFullChartContext({
+      db: params.db,
+      rankedRecords: params.rankedRecords,
+      scopedRecordId: params.scopedRecordId,
+    });
+
+  const localContextText = buildGroundedContext(params.rankedRecords);
 
   const runLocal = async () => {
     const answer = await answerQuestionWithMedGemma({
@@ -279,13 +299,15 @@ export async function answerCareQuestion(params: {
       patientName: params.settings.patientName,
       diagnosisContext: params.settings.diagnosisContext,
       question: params.question,
-      contextText,
+      contextText: localContextText,
       history: params.history,
     });
     return {
       answer,
       modelUsed: `Local ${params.settings.ollamaModel}`,
       privacyPath: "local" as const,
+      webCitations: [] as WebCitation[],
+      contextSummary: `Local RAG (${params.rankedRecords.length} matched reports)`,
     };
   };
 
@@ -293,19 +315,24 @@ export async function answerCareQuestion(params: {
     if (!apiKey) {
       throw new Error("GEMINI_API_KEY is not configured. Add it in Settings.");
     }
-    const answer = await answerQuestionWithGemini({
+    const { answer, webCitations } = await answerQuestionWithGemini({
       apiKey,
       model: params.settings.geminiModel,
       patientName: params.settings.patientName,
       diagnosisContext: params.settings.diagnosisContext,
       question: params.question,
-      contextText,
+      contextText: fullChartContext,
       history: params.history,
+      thinkingLevel: params.thinkingLevel ?? "high",
+      enableWebSearch: params.enableWebSearch,
+      attachment: params.attachment,
     });
     return {
       answer,
       modelUsed: params.settings.geminiModel,
       privacyPath: "cloud" as const,
+      webCitations,
+      contextSummary,
     };
   };
 
@@ -314,7 +341,7 @@ export async function answerCareQuestion(params: {
       throw new Error(
         ollamaHealth.reachable
           ? `MedGemma 2 ('${params.settings.ollamaModel}') is not installed in Ollama yet. Run: ollama pull ${params.settings.ollamaModel}`
-          : "Ollama is not running locally. Start Ollama or switch the selector to Gemini 4 Cloud."
+          : "Ollama is not running locally. Switch to Gemini 4 Neon for Full-Chart Q&A."
       );
     }
     return runLocal();
@@ -324,20 +351,32 @@ export async function answerCareQuestion(params: {
     return runCloud();
   }
 
-  // Hybrid: prefer local MedGemma 2 for privacy if ready, otherwise Gemini 4
-  if (ollamaReady) {
-    try {
-      return await runLocal();
-    } catch (err) {
-      if (apiKey) return runCloud();
-      throw err;
-    }
-  }
-  if (apiKey) {
+  // Hybrid: on Cloud Run or when Web Search / xHigh / Attachment is requested, use Gemini 4 Neon Full-Chart directly
+  if (
+    apiKey &&
+    (isCloudRun ||
+      params.enableWebSearch ||
+      params.thinkingLevel === "xhigh" ||
+      Boolean(params.attachment))
+  ) {
     return runCloud();
   }
 
+  if (apiKey) {
+    // Prefer Gemini 4 Neon Full-Chart in hybrid mode for cross-document synthesis; fall back to local if cloud fails
+    try {
+      return await runCloud();
+    } catch (err) {
+      if (ollamaReady) return runLocal();
+      throw err;
+    }
+  }
+
+  if (ollamaReady) {
+    return runLocal();
+  }
+
   throw new Error(
-    "Neither local MedGemma 2 (Ollama) nor a Gemini API key is configured yet. Open Settings (top right) to connect one in under a minute."
+    "Neither a Gemini API key nor local MedGemma 2 (Ollama) is configured yet. Open Settings (top right) to connect one."
   );
 }

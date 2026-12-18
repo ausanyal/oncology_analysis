@@ -78,6 +78,11 @@ export interface ChatCitation {
   score: number;
 }
 
+export interface WebCitation {
+  title: string;
+  url: string;
+}
+
 export interface ChatMessage {
   id: string;
   role: "user" | "assistant";
@@ -85,7 +90,12 @@ export interface ChatMessage {
   createdAt: string;
   modelUsed?: string;
   privacyPath?: "local" | "cloud";
+  thinkingLevel?: "medium" | "high" | "xhigh";
+  searchGrounded?: boolean;
+  contextSummary?: string;
+  attachmentName?: string;
   citations?: ChatCitation[];
+  webCitations?: WebCitation[];
 }
 
 export interface AppSettings {
