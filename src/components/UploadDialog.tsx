@@ -14,6 +14,8 @@ import {
   ScanSearch,
   ClipboardPlus,
   HardDrive,
+  CheckCircle2,
+  X,
 } from "lucide-react";
 import { AccessibleDialog } from "./AccessibleDialog";
 import {
@@ -29,7 +31,17 @@ interface UploadDialogProps {
   defaultMode: PrivacyMode;
   initialCategory?: RecordCategory;
   health: SystemHealth | null;
-  onUploaded: (recordId: string, warning?: string) => void;
+  onUploaded: (lastRecordId: string, summaryMessage?: string) => void;
+}
+
+interface QueuedFile {
+  id: string;
+  file: File;
+  title: string;
+  status: "queued" | "uploading" | "done" | "error";
+  error?: string;
+  warning?: string;
+  recordId?: string;
 }
 
 const PRIMARY_UPLOAD_TYPES: Array<{
@@ -62,6 +74,10 @@ const PRIMARY_UPLOAD_TYPES: Array<{
   },
 ];
 
+function inferTitleFromFile(fileName: string): string {
+  return fileName.replace(/\.[^/.]+$/, "").replace(/[_-]+/g, " ").trim() || "Medical Report";
+}
+
 export function UploadDialog({
   open,
   onClose,
@@ -70,7 +86,7 @@ export function UploadDialog({
   health,
   onUploaded,
 }: UploadDialogProps) {
-  const [file, setFile] = useState<File | null>(null);
+  const [queue, setQueue] = useState<QueuedFile[]>([]);
   const [title, setTitle] = useState("");
   const [category, setCategory] = useState<RecordCategory>(initialCategory);
   const [reportDate, setReportDate] = useState(
@@ -106,7 +122,7 @@ export function UploadDialog({
   };
 
   const resetForm = () => {
-    setFile(null);
+    setQueue([]);
     setTitle("");
     setCategory(initialCategory);
     setReportDate(new Date().toISOString().slice(0, 10));
@@ -119,60 +135,189 @@ export function UploadDialog({
     setError(null);
   };
 
-  const handleFileSelect = (selected: File | null) => {
-    if (!selected) return;
-    setFile(selected);
+  const addFilesToQueue = (files: FileList | File[]) => {
+    const incoming = Array.from(files).filter((f) => f.size > 0);
+    if (incoming.length === 0) return;
+
     setError(null);
-    if (!title.trim()) {
-      const inferred = selected.name
-        .replace(/\.[^/.]+$/, "")
-        .replace(/[_-]+/g, " ");
-      setTitle(inferred);
-    }
+    setQueue((prev) => {
+      const next = [...prev];
+      for (const file of incoming) {
+        const duplicate = next.some(
+          (item) =>
+            item.file.name === file.name &&
+            item.file.size === file.size &&
+            item.status !== "done"
+        );
+        if (!duplicate) {
+          next.push({
+            id: `${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+            file,
+            title: inferTitleFromFile(file.name),
+            status: "queued",
+          });
+        }
+      }
+      if (next.length === 1 && !title.trim()) {
+        setTitle(next[0].title);
+      }
+      return next;
+    });
   };
+
+  const removeFromQueue = (id: string) => {
+    setQueue((prev) => prev.filter((item) => item.id !== id));
+  };
+
+  const updateQueuedTitle = (id: string, nextTitle: string) => {
+    setQueue((prev) =>
+      prev.map((item) =>
+        item.id === id ? { ...item, title: nextTitle } : item
+      )
+    );
+  };
+
+  const isMultiFile = queue.length > 1;
 
   const handleSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     setError(null);
 
-    if (!file && !pastedText.trim()) {
-      setError("Please drop a PDF/image file or paste report text below.");
+    if (queue.length === 0 && !pastedText.trim()) {
+      setError("Please drop one or more PDF/image files or paste report text below.");
       return;
     }
 
     setSubmitting(true);
+
     try {
-      const fd = new FormData();
-      if (file) fd.append("file", file);
-      fd.append("title", title.trim());
-      fd.append("category", category);
-      fd.append("reportDate", reportDate);
-      fd.append("autoDetectDate", dateManuallyEdited ? "false" : "true");
-      fd.append("facility", facility.trim());
-      fd.append("doctorName", doctorName.trim());
-      fd.append("caregiverNotes", caregiverNotes.trim());
-      fd.append("pastedText", pastedText.trim());
-      fd.append("mode", mode);
+      // Text-only upload (no files attached)
+      if (queue.length === 0) {
+        const fd = new FormData();
+        fd.append("title", title.trim() || "Medical Report");
+        fd.append("category", category);
+        fd.append("reportDate", reportDate);
+        fd.append("autoDetectDate", dateManuallyEdited ? "false" : "true");
+        fd.append("facility", facility.trim());
+        fd.append("doctorName", doctorName.trim());
+        fd.append("caregiverNotes", caregiverNotes.trim());
+        fd.append("pastedText", pastedText.trim());
+        fd.append("mode", mode);
 
-      const res = await fetch("/api/records", {
-        method: "POST",
-        body: fd,
-      });
-      const data = (await res.json()) as {
-        record?: { id: string };
-        warning?: string;
-        error?: string;
-      };
-
-      if (!res.ok || !data.record) {
-        throw new Error(data.error || "Upload failed. Please try again.");
+        const res = await fetch("/api/records", { method: "POST", body: fd });
+        const data = (await res.json()) as {
+          record?: { id: string };
+          warning?: string;
+          error?: string;
+        };
+        if (!res.ok || !data.record) {
+          throw new Error(data.error || "Upload failed. Please try again.");
+        }
+        const uploadedId = data.record.id;
+        const warn = data.warning;
+        resetForm();
+        onUploaded(uploadedId, warn);
+        onClose();
+        return;
       }
 
-      const uploadedId = data.record.id;
-      const warn = data.warning;
-      resetForm();
-      onUploaded(uploadedId, warn);
-      onClose();
+      // Single or Multi-file sequential upload (avoids Cloud Run 32 MB request caps & timeouts)
+      let lastSuccessId = "";
+      let successCount = 0;
+      let failCount = 0;
+      let lastWarning: string | undefined;
+
+      for (const item of queue) {
+        if (item.status === "done") {
+          if (item.recordId) lastSuccessId = item.recordId;
+          successCount += 1;
+          continue;
+        }
+
+        setQueue((prev) =>
+          prev.map((q) =>
+            q.id === item.id ? { ...q, status: "uploading", error: undefined } : q
+          )
+        );
+
+        try {
+          const fd = new FormData();
+          fd.append("file", item.file);
+          const effectiveTitle = isMultiFile
+            ? item.title.trim() || inferTitleFromFile(item.file.name)
+            : title.trim() || item.title.trim() || inferTitleFromFile(item.file.name);
+          fd.append("title", effectiveTitle);
+          fd.append("category", category);
+          fd.append("reportDate", reportDate);
+          // In multi-file batch mode, always auto-detect each PDF's own report date
+          fd.append(
+            "autoDetectDate",
+            isMultiFile || !dateManuallyEdited ? "true" : "false"
+          );
+          fd.append("facility", facility.trim());
+          fd.append("doctorName", doctorName.trim());
+          fd.append("caregiverNotes", caregiverNotes.trim());
+          if (!isMultiFile && pastedText.trim()) {
+            fd.append("pastedText", pastedText.trim());
+          }
+          fd.append("mode", mode);
+
+          const res = await fetch("/api/records", { method: "POST", body: fd });
+          const data = (await res.json()) as {
+            record?: { id: string };
+            warning?: string;
+            error?: string;
+          };
+          if (!res.ok || !data.record) {
+            throw new Error(data.error || "Upload failed.");
+          }
+
+          lastSuccessId = data.record.id;
+          lastWarning = data.warning;
+          successCount += 1;
+          setQueue((prev) =>
+            prev.map((q) =>
+              q.id === item.id
+                ? {
+                    ...q,
+                    status: "done",
+                    recordId: data.record!.id,
+                    warning: data.warning,
+                  }
+                : q
+            )
+          );
+        } catch (fileErr) {
+          failCount += 1;
+          const msg =
+            fileErr instanceof Error ? fileErr.message : "Failed to process file.";
+          setQueue((prev) =>
+            prev.map((q) =>
+              q.id === item.id ? { ...q, status: "error", error: msg } : q
+            )
+          );
+        }
+      }
+
+      if (successCount > 0 && failCount === 0) {
+        const msg =
+          successCount > 1
+            ? `Uploaded and analyzed ${successCount} ${CATEGORY_LABELS[category]} files.`
+            : lastWarning;
+        resetForm();
+        onUploaded(lastSuccessId, msg);
+        onClose();
+      } else if (successCount > 0 && failCount > 0) {
+        onUploaded(
+          lastSuccessId,
+          `Uploaded ${successCount} file(s); ${failCount} failed — you can retry the failed file(s) below.`
+        );
+        setError(
+          `${successCount} file(s) saved, ${failCount} failed. Fix or retry failed files below.`
+        );
+      } else {
+        setError("All files failed to upload. Check the error messages above.");
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to upload record.");
     } finally {
@@ -188,6 +333,7 @@ export function UploadDialog({
   const geminiReady = Boolean(health?.gemini.configured);
 
   const activeTypeMeta = PRIMARY_UPLOAD_TYPES.find((t) => t.id === category);
+  const completedCount = queue.filter((q) => q.status === "done").length;
 
   return (
     <AccessibleDialog
@@ -195,16 +341,16 @@ export function UploadDialog({
       onClose={() => {
         if (!submitting) onClose();
       }}
-      title="Upload Medical Record"
+      title="Upload Medical Records"
       subtitle={
         gcsBucket
-          ? `Stored privately in Cloud Storage (gs://${gcsBucket}) and analyzed with ${health?.gemini.model || "gemini-4-neon"}.`
-          : "Choose document type below—report date, lab facility, and clinical values are extracted automatically."
+          ? `Stored privately in Cloud Storage (gs://${gcsBucket}) — drop one or multiple PDFs/photos at once.`
+          : "Drop one or multiple PDFs/photos at once — each report's date, lab, and values are extracted automatically."
       }
     >
       <form onSubmit={handleSubmit} className="space-y-5">
         {/* Dedicated 3-Tile Document Type Picker */}
-        <fieldset className="space-y-2">
+        <fieldset className="space-y-2" disabled={submitting}>
           <legend className="text-xs font-semibold uppercase tracking-wide text-slate-600">
             1. Document Type
           </legend>
@@ -260,141 +406,243 @@ export function UploadDialog({
           </div>
         </fieldset>
 
-        {/* Dropzone */}
+        {/* Multi-file Dropzone */}
         <div
           onDragOver={(e) => {
             e.preventDefault();
-            setIsDragging(true);
+            if (!submitting) setIsDragging(true);
           }}
           onDragLeave={() => setIsDragging(false)}
           onDrop={(e) => {
             e.preventDefault();
             setIsDragging(false);
-            const dropped = e.dataTransfer.files?.[0];
-            if (dropped) handleFileSelect(dropped);
+            if (!submitting && e.dataTransfer.files?.length) {
+              addFilesToQueue(e.dataTransfer.files);
+            }
           }}
-          onClick={() => fileInputRef.current?.click()}
+          onClick={() => {
+            if (!submitting) fileInputRef.current?.click();
+          }}
           role="button"
           tabIndex={0}
           onKeyDown={(e) => {
-            if (e.key === "Enter" || e.key === " ") {
+            if (!submitting && (e.key === "Enter" || e.key === " ")) {
               e.preventDefault();
               fileInputRef.current?.click();
             }
           }}
-          className={`flex cursor-pointer flex-col items-center justify-center rounded-xl border-2 border-dashed px-4 py-6 text-center transition ${
+          className={`flex cursor-pointer flex-col items-center justify-center rounded-xl border-2 border-dashed px-4 py-5 text-center transition ${
             isDragging
               ? "border-teal-600 bg-teal-50/70"
-              : file
-                ? "border-teal-500/60 bg-teal-50/40"
+              : queue.length > 0
+                ? "border-teal-500/60 bg-teal-50/30"
                 : "border-stone-300 bg-stone-50/70 hover:border-teal-600/50 hover:bg-stone-50"
           }`}
         >
           <input
             ref={fileInputRef}
             type="file"
+            multiple
             accept=".pdf,image/png,image/jpeg,image/webp,.txt"
             className="hidden"
-            onChange={(e) => handleFileSelect(e.target.files?.[0] ?? null)}
+            onChange={(e) => {
+              if (e.target.files?.length) {
+                addFilesToQueue(e.target.files);
+                e.target.value = "";
+              }
+            }}
           />
-          {file ? (
-            <div className="flex items-center gap-3 text-left">
-              <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-teal-700 text-white">
-                {file.type.startsWith("image/") ? (
-                  <ImageIcon className="h-5 w-5" />
-                ) : (
-                  <FileText className="h-5 w-5" />
-                )}
-              </div>
-              <div>
-                <p className="text-sm font-semibold text-slate-900">
-                  {file.name}
-                </p>
-                <p className="text-xs text-slate-500">
-                  {(file.size / 1024).toFixed(1)} KB • Click or drop to replace
-                </p>
-              </div>
-            </div>
-          ) : (
-            <>
-              <div className="mb-2 flex h-10 w-10 items-center justify-center rounded-full bg-white text-teal-700 shadow-xs ring-1 ring-stone-200">
-                <FileUp className="h-5 w-5" />
-              </div>
-              <p className="text-sm font-medium text-slate-800">
-                Drop your {CATEGORY_LABELS[category]} PDF or photo here
-              </p>
-              <p className="mt-1 text-xs text-slate-500">
-                Supports multi-page PDFs (up to 28 MB), PNG, JPG, TXT — or paste text below
-              </p>
-            </>
-          )}
+          <div className="mb-1.5 flex h-9 w-9 items-center justify-center rounded-full bg-white text-teal-700 shadow-xs ring-1 ring-stone-200">
+            <FileUp className="h-4 w-4" />
+          </div>
+          <p className="text-sm font-medium text-slate-800">
+            {queue.length > 0
+              ? `${queue.length} file${queue.length === 1 ? "" : "s"} selected — click or drop to add more`
+              : `Drop one or multiple ${CATEGORY_LABELS[category]} PDFs or photos here`}
+          </p>
+          <p className="mt-0.5 text-xs text-slate-500">
+            Select multiple files at once (PDF, PNG, JPG, TXT • up to 28 MB each)
+          </p>
         </div>
 
-        {/* Metadata fields */}
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-          <div className="baba-field sm:col-span-2">
-            <label
-              htmlFor="rec-title"
-              className="mb-1 block text-xs font-semibold uppercase tracking-wide text-slate-600"
-            >
-              Report Title *
-            </label>
-            <input
-              id="rec-title"
-              type="text"
-              required
-              minLength={2}
-              value={title}
-              onChange={(e) => setTitle(e.target.value)}
-              onBlur={(e) => syncAriaInvalid(e.currentTarget)}
-              placeholder={
-                activeTypeMeta?.placeholder || "e.g., Oncology Medical Report"
-              }
-              aria-describedby="rec-title-err"
-              className="baba-input w-full rounded-lg border border-stone-300 bg-white px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-teal-700 focus:outline-2 focus:outline-teal-700/20"
-            />
-            <p id="rec-title-err" className="baba-field-error">
-              Please give this record a short title (at least 2 characters).
-            </p>
-          </div>
-
-          <div className="baba-field">
-            <label
-              htmlFor="rec-date"
-              className="mb-1 block text-xs font-semibold uppercase tracking-wide text-slate-600"
-            >
-              Report Date{" "}
-              <span className="font-normal normal-case text-slate-400">
-                (auto-detected from PDF if unchanged)
+        {/* Multi-File Queue List */}
+        {queue.length > 0 && (
+          <div className="space-y-2 rounded-xl border border-stone-200 bg-stone-50/60 p-3">
+            <div className="flex items-center justify-between text-xs">
+              <span className="font-semibold text-slate-700">
+                Selected Files ({queue.length})
               </span>
-            </label>
-            <input
-              id="rec-date"
-              type="date"
-              required
-              value={reportDate}
-              onChange={(e) => {
-                setReportDate(e.target.value);
-                setDateManuallyEdited(true);
-              }}
-              onBlur={(e) => syncAriaInvalid(e.currentTarget)}
-              className="baba-input w-full rounded-lg border border-stone-300 bg-white px-3 py-2 font-mono text-sm text-slate-900 focus:border-teal-700 focus:outline-2 focus:outline-teal-700/20"
-            />
+              {submitting ? (
+                <span className="font-mono text-[11px] font-medium text-teal-800">
+                  {completedCount}/{queue.length} completed
+                </span>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setQueue([])}
+                  className="text-[11px] font-medium text-slate-500 hover:text-rose-700"
+                >
+                  Clear all
+                </button>
+              )}
+            </div>
+
+            <div className="max-h-52 space-y-2 overflow-y-auto pr-1">
+              {queue.map((item) => (
+                <div
+                  key={item.id}
+                  className="flex items-center gap-2.5 rounded-lg border border-stone-200 bg-white px-3 py-2"
+                >
+                  <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-teal-50 text-teal-700">
+                    {item.file.type.startsWith("image/") ? (
+                      <ImageIcon className="h-4 w-4" />
+                    ) : (
+                      <FileText className="h-4 w-4" />
+                    )}
+                  </div>
+
+                  <div className="min-w-0 flex-1">
+                    {isMultiFile ? (
+                      <input
+                        type="text"
+                        disabled={submitting || item.status === "done"}
+                        value={item.title}
+                        onChange={(e) =>
+                          updateQueuedTitle(item.id, e.target.value)
+                        }
+                        aria-label={`Title for ${item.file.name}`}
+                        className="w-full rounded border border-transparent bg-transparent px-1 py-0.5 text-xs font-semibold text-slate-900 hover:border-stone-200 focus:border-teal-600 focus:bg-white focus:outline-none"
+                      />
+                    ) : (
+                      <p className="truncate text-xs font-semibold text-slate-900">
+                        {item.file.name}
+                      </p>
+                    )}
+                    <p className="truncate px-1 text-[11px] text-slate-500">
+                      {item.file.name} • {(item.file.size / 1024).toFixed(0)} KB
+                    </p>
+                    {item.error && (
+                      <p className="px-1 text-[11px] font-medium text-rose-700">
+                        {item.error}
+                      </p>
+                    )}
+                  </div>
+
+                  <div className="shrink-0">
+                    {item.status === "uploading" ? (
+                      <span className="inline-flex items-center gap-1 rounded-full bg-teal-50 px-2 py-0.5 text-[11px] font-medium text-teal-800">
+                        <Loader2 className="h-3 w-3 animate-spin" />
+                        Analyzing
+                      </span>
+                    ) : item.status === "done" ? (
+                      <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-emerald-800">
+                        <CheckCircle2 className="h-3 w-3" />
+                        Saved
+                      </span>
+                    ) : item.status === "error" ? (
+                      <span className="inline-flex items-center gap-1 rounded-full bg-rose-50 px-2 py-0.5 text-[11px] font-semibold text-rose-800">
+                        Failed
+                      </span>
+                    ) : !submitting ? (
+                      <button
+                        type="button"
+                        onClick={() => removeFromQueue(item.id)}
+                        aria-label={`Remove ${item.file.name}`}
+                        className="rounded p-1 text-slate-400 hover:bg-stone-100 hover:text-rose-700"
+                      >
+                        <X className="h-3.5 w-3.5" />
+                      </button>
+                    ) : (
+                      <span className="text-[11px] text-slate-400">Queued</span>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            {isMultiFile && (
+              <p className="text-[11px] text-slate-500">
+                Each PDF is analyzed individually with{" "}
+                <strong>{health?.gemini.model || "gemini-4-neon"}</strong>; its
+                exact report date and lab/hospital name are auto-detected from
+                the document.
+              </p>
+            )}
           </div>
+        )}
+
+        {/* Metadata fields (simplified when batch uploading multiple files) */}
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+          {!isMultiFile && (
+            <div className="baba-field sm:col-span-2">
+              <label
+                htmlFor="rec-title"
+                className="mb-1 block text-xs font-semibold uppercase tracking-wide text-slate-600"
+              >
+                Report Title *
+              </label>
+              <input
+                id="rec-title"
+                type="text"
+                required={!isMultiFile}
+                minLength={2}
+                disabled={submitting}
+                value={title}
+                onChange={(e) => setTitle(e.target.value)}
+                onBlur={(e) => syncAriaInvalid(e.currentTarget)}
+                placeholder={
+                  activeTypeMeta?.placeholder || "e.g., Oncology Medical Report"
+                }
+                aria-describedby="rec-title-err"
+                className="baba-input w-full rounded-lg border border-stone-300 bg-white px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-teal-700 focus:outline-2 focus:outline-teal-700/20"
+              />
+              <p id="rec-title-err" className="baba-field-error">
+                Please give this record a short title (at least 2 characters).
+              </p>
+            </div>
+          )}
+
+          {!isMultiFile && (
+            <div className="baba-field">
+              <label
+                htmlFor="rec-date"
+                className="mb-1 block text-xs font-semibold uppercase tracking-wide text-slate-600"
+              >
+                Report Date{" "}
+                <span className="font-normal normal-case text-slate-400">
+                  (auto-detected if unchanged)
+                </span>
+              </label>
+              <input
+                id="rec-date"
+                type="date"
+                required
+                disabled={submitting}
+                value={reportDate}
+                onChange={(e) => {
+                  setReportDate(e.target.value);
+                  setDateManuallyEdited(true);
+                }}
+                onBlur={(e) => syncAriaInvalid(e.currentTarget)}
+                className="baba-input w-full rounded-lg border border-stone-300 bg-white px-3 py-2 font-mono text-sm text-slate-900 focus:border-teal-700 focus:outline-2 focus:outline-teal-700/20"
+              />
+            </div>
+          )}
 
           <div>
             <label
               htmlFor="rec-facility"
               className="mb-1 block text-xs font-semibold uppercase tracking-wide text-slate-600"
             >
-              Hospital / Diagnostic Lab (Optional)
+              Hospital / Lab (Optional)
             </label>
             <input
               id="rec-facility"
               type="text"
+              disabled={submitting}
               value={facility}
               onChange={(e) => setFacility(e.target.value)}
-              placeholder="Auto-detected or e.g., Apollo Diagnostics"
+              placeholder="Auto-detected from PDF"
               className="w-full rounded-lg border border-stone-300 bg-white px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-teal-700 focus:outline-2 focus:outline-teal-700/20"
             />
           </div>
@@ -409,6 +657,7 @@ export function UploadDialog({
             <input
               id="rec-doctor"
               type="text"
+              disabled={submitting}
               value={doctorName}
               onChange={(e) => setDoctorName(e.target.value)}
               placeholder="e.g., Primary Oncologist"
@@ -416,48 +665,54 @@ export function UploadDialog({
             />
           </div>
 
+          {!isMultiFile && (
+            <div>
+              <label
+                htmlFor="rec-notes"
+                className="mb-1 block text-xs font-semibold uppercase tracking-wide text-slate-600"
+              >
+                Context / Symptoms (Optional)
+              </label>
+              <input
+                id="rec-notes"
+                type="text"
+                disabled={submitting}
+                value={caregiverNotes}
+                onChange={(e) => setCaregiverNotes(e.target.value)}
+                placeholder="e.g., Pre-cycle blood draw"
+                className="w-full rounded-lg border border-stone-300 bg-white px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-teal-700 focus:outline-2 focus:outline-teal-700/20"
+              />
+            </div>
+          )}
+        </div>
+
+        {/* Optional Pasted Text (single-file or text-only) */}
+        {!isMultiFile && (
           <div>
             <label
-              htmlFor="rec-notes"
+              htmlFor="rec-pasted"
               className="mb-1 block text-xs font-semibold uppercase tracking-wide text-slate-600"
             >
-              Context / Symptoms (Optional)
+              Paste Report Text{" "}
+              <span className="font-normal normal-case text-slate-400">
+                (optional if file attached)
+              </span>
             </label>
-            <input
-              id="rec-notes"
-              type="text"
-              value={caregiverNotes}
-              onChange={(e) => setCaregiverNotes(e.target.value)}
-              placeholder="e.g., Pre-cycle blood draw, eating better"
+            <textarea
+              id="rec-pasted"
+              rows={2}
+              disabled={submitting}
+              value={pastedText}
+              onChange={(e) => setPastedText(e.target.value)}
+              placeholder="Paste text from a patient portal or hospital note..."
               className="w-full rounded-lg border border-stone-300 bg-white px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-teal-700 focus:outline-2 focus:outline-teal-700/20"
             />
           </div>
-        </div>
+        )}
 
-        {/* Optional Pasted Text */}
-        <div>
-          <label
-            htmlFor="rec-pasted"
-            className="mb-1 block text-xs font-semibold uppercase tracking-wide text-slate-600"
-          >
-            Paste Report Text{" "}
-            <span className="font-normal normal-case text-slate-400">
-              (optional if file attached)
-            </span>
-          </label>
-          <textarea
-            id="rec-pasted"
-            rows={2}
-            value={pastedText}
-            onChange={(e) => setPastedText(e.target.value)}
-            placeholder="Paste text from a patient portal or hospital note..."
-            className="w-full rounded-lg border border-stone-300 bg-white px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-teal-700 focus:outline-2 focus:outline-teal-700/20"
-          />
-        </div>
-
-        {/* AI Processing Mode (hide local Ollama option when running in Cloud Run) */}
+        {/* AI Processing Mode */}
         {!isCloudRun ? (
-          <fieldset className="space-y-2">
+          <fieldset className="space-y-2" disabled={submitting}>
             <legend className="text-xs font-semibold uppercase tracking-wide text-slate-600">
               AI Analysis &amp; Privacy Mode
             </legend>
@@ -583,12 +838,16 @@ export function UploadDialog({
             {submitting ? (
               <>
                 <Loader2 className="h-4 w-4 animate-spin" />
-                Analyzing &amp; Saving…
+                {isMultiFile
+                  ? `Processing ${Math.min(completedCount + 1, queue.length)} of ${queue.length}…`
+                  : "Analyzing & Saving…"}
               </>
             ) : (
               <>
                 <FileUp className="h-4 w-4" />
-                Upload &amp; Analyze {CATEGORY_LABELS[category]}
+                {isMultiFile
+                  ? `Upload & Analyze ${queue.length} ${CATEGORY_LABELS[category]}s`
+                  : `Upload & Analyze ${CATEGORY_LABELS[category]}`}
               </>
             )}
           </button>
