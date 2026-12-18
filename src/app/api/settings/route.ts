@@ -13,6 +13,10 @@ import {
   GEMINI_EMBEDDING_MODEL,
   embedRecordWithGemini,
 } from "@/lib/ai/gemini";
+import {
+  checkGcsBucketAccess,
+  getConfiguredGcsBucket,
+} from "@/lib/gcs";
 import type { AppSettings, SystemHealth } from "@/lib/types";
 
 export const runtime = "nodejs";
@@ -20,10 +24,38 @@ export const dynamic = "force-dynamic";
 
 async function buildHealth(settings: AppSettings): Promise<SystemHealth> {
   const apiKey = await getGeminiApiKey();
-  const ollama = await checkOllamaHealth(
-    settings.ollamaBaseUrl,
-    settings.ollamaModel
-  );
+  const isCloudRun = Boolean(process.env.K_SERVICE);
+  const ollama = isCloudRun
+    ? {
+        reachable: false,
+        baseUrl: settings.ollamaBaseUrl,
+        configuredModel: settings.ollamaModel,
+        modelInstalled: false,
+        availableModels: [],
+        error: "Local Ollama is only available when running on your Mac.",
+      }
+    : await checkOllamaHealth(settings.ollamaBaseUrl, settings.ollamaModel);
+
+  const bucket = getConfiguredGcsBucket();
+  let storage: SystemHealth["storage"];
+  if (bucket) {
+    const check = await checkGcsBucketAccess(bucket);
+    storage = {
+      mode: "gcs",
+      bucket,
+      reachable: check.reachable,
+      isCloudRun,
+      error: check.error,
+    };
+  } else {
+    storage = {
+      mode: "local",
+      bucket: null,
+      reachable: true,
+      isCloudRun,
+    };
+  }
+
   return {
     gemini: {
       configured: Boolean(apiKey),
@@ -32,6 +64,7 @@ async function buildHealth(settings: AppSettings): Promise<SystemHealth> {
       embeddingModel: GEMINI_EMBEDDING_MODEL,
     },
     ollama,
+    storage,
   };
 }
 

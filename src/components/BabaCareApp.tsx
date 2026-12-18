@@ -4,12 +4,15 @@ import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
   Activity,
   ClipboardList,
+  ClipboardPlus,
   Cloud,
+  Database,
   FileText,
   FileUp,
   HeartPulse,
   Lock,
   MessageSquareText,
+  ScanSearch,
   Search,
   Settings,
   ShieldAlert,
@@ -71,7 +74,14 @@ export function BabaCareApp() {
   const [searching, setSearching] = useState(false);
 
   const [uploadOpen, setUploadOpen] = useState(false);
+  const [uploadCategory, setUploadCategory] =
+    useState<RecordCategory>("lab_report");
   const [settingsOpen, setSettingsOpen] = useState(false);
+
+  const openUploadFor = (cat: RecordCategory) => {
+    setUploadCategory(cat);
+    setUploadOpen(true);
+  };
   const [toast, setToast] = useState<string | null>(null);
   const [loadingDemo, setLoadingDemo] = useState(false);
 
@@ -197,6 +207,10 @@ export function BabaCareApp() {
     health?.ollama.reachable && health?.ollama.modelInstalled
   );
   const geminiReady = Boolean(health?.gemini.configured);
+  const isCloudRun = Boolean(health?.storage.isCloudRun);
+  const gcsConnected = Boolean(
+    health?.storage.mode === "gcs" && health?.storage.reachable
+  );
 
   return (
     <div className="min-h-screen bg-[#f6f7f4]">
@@ -221,21 +235,39 @@ export function BabaCareApp() {
             </div>
           </div>
 
-          {/* Model Health Pills & Actions */}
+          {/* Model & Cloud Storage Health Pills */}
           <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              onClick={() => setSettingsOpen(true)}
-              className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-medium ring-1 transition hover:opacity-90 ${
-                ollamaReady
-                  ? "bg-emerald-50 text-emerald-800 ring-emerald-200"
-                  : "bg-stone-100 text-slate-600 ring-stone-200"
-              }`}
-              title="Configure local MedGemma 2 E4B"
-            >
-              <Lock className="h-3.5 w-3.5" />
-              MedGemma 2: {ollamaReady ? "Local Ready" : "Setup"}
-            </button>
+            {isCloudRun ? (
+              <button
+                type="button"
+                onClick={() => setSettingsOpen(true)}
+                className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-medium ring-1 transition hover:opacity-90 ${
+                  gcsConnected
+                    ? "bg-emerald-50 text-emerald-800 ring-emerald-200"
+                    : "bg-amber-50 text-amber-900 ring-amber-200"
+                }`}
+                title="Google Cloud Storage persistence status"
+              >
+                <Database className="h-3.5 w-3.5" />
+                {gcsConnected
+                  ? `Cloud Storage: ${health?.storage.bucket}`
+                  : "Storage: Set GCS_BUCKET"}
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setSettingsOpen(true)}
+                className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-medium ring-1 transition hover:opacity-90 ${
+                  ollamaReady
+                    ? "bg-emerald-50 text-emerald-800 ring-emerald-200"
+                    : "bg-stone-100 text-slate-600 ring-stone-200"
+                }`}
+                title="Configure local MedGemma 2 E4B"
+              >
+                <Lock className="h-3.5 w-3.5" />
+                MedGemma 2: {ollamaReady ? "Local Ready" : "Setup"}
+              </button>
+            )}
 
             <button
               type="button"
@@ -248,12 +280,12 @@ export function BabaCareApp() {
               title="Configure Gemini 4 & gemini-embedding-2"
             >
               <Cloud className="h-3.5 w-3.5" />
-              Gemini 4: {geminiReady ? "Connected" : "Add Key"}
+              {geminiReady ? settings.geminiModel : "Gemini 4: Add Key"}
             </button>
 
             <button
               type="button"
-              onClick={() => setUploadOpen(true)}
+              onClick={() => openUploadFor("lab_report")}
               className="inline-flex items-center gap-1.5 rounded-xl bg-teal-700 px-3.5 py-2 text-xs font-semibold text-white shadow-xs transition hover:bg-teal-800"
             >
               <FileUp className="h-4 w-4" />
@@ -373,14 +405,33 @@ export function BabaCareApp() {
             );
           })}
 
-          {/* Sample Data helper */}
+          {/* Storage Privacy Card */}
           <div className="mt-4 hidden rounded-2xl border border-stone-200 bg-white p-4 lg:block">
             <p className="text-xs font-semibold text-slate-800">
-              Local Privacy Guarantee
+              {gcsConnected
+                ? "Private Cloud Storage"
+                : isCloudRun
+                  ? "Cloud Storage Setup"
+                  : "Local Privacy Guarantee"}
             </p>
             <p className="mt-1 text-[11px] leading-relaxed text-slate-500">
-              All uploaded PDFs, scans, notes, and chat history stay inside{" "}
-              <code className="text-[10px]">data/</code> on your Mac.
+              {gcsConnected ? (
+                <>
+                  All PDFs, labs, and logs are saved privately in your GCP
+                  bucket <code className="text-[10px]">{health?.storage.bucket}</code>.
+                </>
+              ) : isCloudRun ? (
+                <>
+                  Set <code className="text-[10px]">GCS_BUCKET</code> in Cloud
+                  Run env vars so uploaded PDFs persist permanently across
+                  restarts.
+                </>
+              ) : (
+                <>
+                  All uploaded PDFs, scans, notes, and chat history stay inside{" "}
+                  <code className="text-[10px]">data/</code> on your Mac.
+                </>
+              )}
             </p>
             <div className="mt-3 border-t border-stone-100 pt-3">
               {hasDemoRecords ? (
@@ -422,6 +473,63 @@ export function BabaCareApp() {
             />
           ) : activeView === "records" ? (
             <div className="space-y-4">
+              {/* Dedicated Quick Upload Bar: Discharge Summary, PET-CT Scan, Blood Report */}
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                <button
+                  type="button"
+                  onClick={() => openUploadFor("visit_summary")}
+                  className="group flex items-center gap-3 rounded-2xl border border-stone-200 bg-white px-4 py-3.5 text-left shadow-xs transition hover:border-teal-500 hover:bg-teal-50/40"
+                >
+                  <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-teal-50 text-teal-700 transition group-hover:bg-teal-700 group-hover:text-white">
+                    <ClipboardPlus className="h-5 w-5" />
+                  </div>
+                  <div className="min-w-0">
+                    <p className="text-sm font-semibold text-slate-900">
+                      Upload Discharge Summary
+                    </p>
+                    <p className="truncate text-xs text-slate-500">
+                      Hospital notes, cycles &amp; active meds
+                    </p>
+                  </div>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => openUploadFor("imaging")}
+                  className="group flex items-center gap-3 rounded-2xl border border-stone-200 bg-white px-4 py-3.5 text-left shadow-xs transition hover:border-teal-500 hover:bg-teal-50/40"
+                >
+                  <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-sky-50 text-sky-700 transition group-hover:bg-sky-700 group-hover:text-white">
+                    <ScanSearch className="h-5 w-5" />
+                  </div>
+                  <div className="min-w-0">
+                    <p className="text-sm font-semibold text-slate-900">
+                      Upload PET-CT Scan
+                    </p>
+                    <p className="truncate text-xs text-slate-500">
+                      FDG / Ga-68 FAPI PET-CT &amp; CT reports
+                    </p>
+                  </div>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => openUploadFor("lab_report")}
+                  className="group flex items-center gap-3 rounded-2xl border border-stone-200 bg-white px-4 py-3.5 text-left shadow-xs transition hover:border-teal-500 hover:bg-teal-50/40"
+                >
+                  <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-amber-50 text-amber-700 transition group-hover:bg-amber-700 group-hover:text-white">
+                    <FlaskConical className="h-5 w-5" />
+                  </div>
+                  <div className="min-w-0">
+                    <p className="text-sm font-semibold text-slate-900">
+                      Upload Blood Report
+                    </p>
+                    <p className="truncate text-xs text-slate-500">
+                      CBC, LFT, KFT, Lipase, TSH, Cortisol
+                    </p>
+                  </div>
+                </button>
+              </div>
+
               {/* Search & Category Filter */}
               <div className="flex flex-col gap-3 rounded-2xl border border-stone-200 bg-white p-4 shadow-xs sm:flex-row sm:items-center">
                 <div className="relative flex-1">
@@ -474,7 +582,7 @@ export function BabaCareApp() {
                   <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
                     <button
                       type="button"
-                      onClick={() => setUploadOpen(true)}
+                      onClick={() => openUploadFor("lab_report")}
                       className="inline-flex items-center gap-2 rounded-xl bg-teal-700 px-5 py-2.5 text-sm font-semibold text-white shadow-xs hover:bg-teal-800"
                     >
                       <FileUp className="h-4 w-4" />
@@ -630,6 +738,7 @@ export function BabaCareApp() {
         open={uploadOpen}
         onClose={() => setUploadOpen(false)}
         defaultMode={settings.defaultMode}
+        initialCategory={uploadCategory}
         health={health}
         onUploaded={async (newId, warning) => {
           await loadAll();
@@ -638,7 +747,11 @@ export function BabaCareApp() {
           if (warning) {
             showToast(warning);
           } else {
-            showToast("Medical record analyzed and saved locally.");
+            showToast(
+              gcsConnected
+                ? "Medical record analyzed and saved to Google Cloud Storage."
+                : "Medical record analyzed and saved locally."
+            );
           }
         }}
       />

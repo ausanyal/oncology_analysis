@@ -156,13 +156,20 @@ export interface SystemHealth {
     availableModels: string[];
     error?: string;
   };
+  storage: {
+    mode: "gcs" | "local";
+    bucket: string | null;
+    reachable: boolean;
+    isCloudRun: boolean;
+    error?: string;
+  };
 }
 
 export const CATEGORY_LABELS: Record<RecordCategory, string> = {
-  lab_report: "Lab & Blood Panel",
+  lab_report: "Blood Report",
+  imaging: "PET-CT / Imaging Scan",
+  visit_summary: "Discharge Summary",
   pathology: "Pathology & Biopsy",
-  imaging: "Imaging (CT / PET / MRI)",
-  prescription: "Chemo / Prescription",
-  visit_summary: "Oncology Visit Note",
+  prescription: "Prescription / Regimen",
   other: "Other Record",
 };

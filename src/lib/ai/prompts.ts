@@ -78,6 +78,16 @@ export const ANALYSIS_JSON_SCHEMA = {
       description:
         "Clean transcription of the key clinical text visible in the document/image (helpful for search indexing).",
     },
+    extractedReportDate: {
+      type: ["string", "null"],
+      description:
+        "Report/collection date explicitly printed on the document in YYYY-MM-DD format if clearly present; otherwise null.",
+    },
+    extractedFacility: {
+      type: ["string", "null"],
+      description:
+        "Hospital or diagnostic lab name printed on the document (e.g., Apollo Diagnostics, Fortis Hospital) if present; otherwise null.",
+    },
   },
   required: [
     "plainSummary",
@@ -86,6 +96,25 @@ export const ANALYSIS_JSON_SCHEMA = {
     "glossary",
     "doctorQuestions",
   ],
+};
+
+const CATEGORY_SPECIFIC_GUIDANCE: Record<string, string> = {
+  lab_report: `BLOOD REPORT EXTRACTION INSTRUCTIONS:
+- Read ALL pages of this lab panel carefully (CBC, Differential / Absolute Counts, Liver Function Test / LFT, Renal Function Test / KFT & Electrolytes, Lipase, Thyroid Profile T3/T4/TSH, Morning Cortisol, Iron/Ferritin, Tumor Markers).
+- Use consistent canonical marker names in labValues so cross-date trends match cleanly:
+  "Hemoglobin", "PCV", "RBC", "RDW-CV", "WBC (TLC)", "ANC (Neutrophils)", "Lymphocytes (Abs)", "Eosinophils (Abs)", "NLR", "Platelets", "Total Bilirubin", "ALT (SGPT)", "AST (SGOT)", "Alkaline Phosphatase", "Total Protein", "Albumin", "Creatinine", "eGFR", "Urea", "BUN", "Calcium", "Sodium", "Potassium", "Lipase", "Total T3", "Total T4", "TSH", "Morning Cortisol", "Ferritin", "CEA".
+- Include EVERY out-of-range value AND the core oncology monitoring markers (Hemoglobin, WBC/TLC, ANC, Eosinophils, Platelets, ALT, AST, Albumin, Creatinine, eGFR, Calcium, Sodium, Potassium, Lipase, TSH, Morning Cortisol) even when normal.
+- In plainSummary, summarize blood counts (infection/bleeding readiness), liver/kidney safety, electrolytes, and immunotherapy monitoring markers (Lipase, TSH, Cortisol, Eosinophils).`,
+
+  imaging: `PET-CT / IMAGING SCAN EXTRACTION INSTRUCTIONS:
+- Identify scan modality (e.g., F18 FDG PET-CT vs Ga-68 FAPI PET-CT vs CT/MRI) and comparison scan date.
+- Highlight clearly in plainSummary: overall disease status (e.g., No Evidence of Disease / complete response / partial response / stable / progression), surgical bed/anastomosis status, previously involved lymph nodes (size & SUV/tracer avidity), organ/skeleton status, and any actionable non-cancer findings (e.g., gastritis/stomach inflammation, lung post-infective changes, osteopenia).
+- In labValues, extract any baseline Serum Creatinine, FBS (blood sugar), and key target lymph node or lesion measurements (mm/cm) and SUVmax values.`,
+
+  visit_summary: `DISCHARGE SUMMARY EXTRACTION INSTRUCTIONS:
+- Extract admission/discharge dates, hospital, primary oncologist, diagnosis/staging, treatment cycles completed, reason for admission or treatment hold, supportive care given, discharge weight (in kg), key discharge labs, and the active post-discharge medication plan.
+- Pay special attention to high-alert medication schedules (e.g., once-weekly oral medications like Methotrexate that must NEVER be taken daily), drug interactions, follow-up lab schedules, and emergency warning signs.
+- Include Body Weight (kg) and key discharge lab results in labValues.`,
 };
 
 export function buildDocumentAnalysisPrompt(meta: {
@@ -100,13 +129,17 @@ export function buildDocumentAnalysisPrompt(meta: {
     `Analyze this medical record for ${meta.patientName}.`,
     `Record Title: ${meta.title}`,
     `Category: ${meta.category}`,
-    `Report Date: ${meta.reportDate}`,
+    `Report Date (user-provided fallback): ${meta.reportDate}`,
   ];
   if (meta.diagnosisContext?.trim()) {
     parts.push(`Known Treatment Context: ${meta.diagnosisContext.trim()}`);
   }
+  const extraGuide = CATEGORY_SPECIFIC_GUIDANCE[meta.category];
+  if (extraGuide) {
+    parts.push(`\n${extraGuide}`);
+  }
   parts.push(
-    `\nReturn ONLY valid JSON matching the requested schema with keys: plainSummary, keyFindings, labValues, glossary, doctorQuestions, urgencyNote, extractedText.`
+    `\nReturn ONLY valid JSON matching the requested schema with keys: plainSummary, keyFindings, labValues, glossary, doctorQuestions, urgencyNote, extractedText, extractedReportDate, extractedFacility.`
   );
   if (meta.rawText?.trim()) {
     parts.push(`\n--- DOCUMENT CONTENT ---\n${meta.rawText.slice(0, 45000)}`);
@@ -135,7 +168,12 @@ export function normalizeParsedAnalysis(
   rawObj: Record<string, unknown>,
   analyzedBy: string,
   privacyPath: "local" | "cloud" | "fallback"
-): { analysis: RecordAnalysis; extractedText?: string } {
+): {
+  analysis: RecordAnalysis;
+  extractedText?: string;
+  extractedReportDate?: string;
+  extractedFacility?: string;
+} {
   const plainSummary =
     typeof rawObj.plainSummary === "string" && rawObj.plainSummary.trim()
       ? rawObj.plainSummary.trim()
@@ -212,6 +250,19 @@ export function normalizeParsedAnalysis(
       ? rawObj.extractedText.trim()
       : undefined;
 
+  const rawDate =
+    typeof rawObj.extractedReportDate === "string"
+      ? rawObj.extractedReportDate.trim()
+      : "";
+  const extractedReportDate = /^\d{4}-\d{2}-\d{2}$/.test(rawDate)
+    ? rawDate
+    : undefined;
+
+  const extractedFacility =
+    typeof rawObj.extractedFacility === "string" && rawObj.extractedFacility.trim()
+      ? rawObj.extractedFacility.trim()
+      : undefined;
+
   return {
     analysis: {
       plainSummary,
@@ -225,6 +276,8 @@ export function normalizeParsedAnalysis(
       privacyPath,
     },
     extractedText,
+    extractedReportDate,
+    extractedFacility,
   };
 }
 

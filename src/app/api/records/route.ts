@@ -58,9 +58,9 @@ export async function POST(req: NextRequest) {
     const file = formData.get("file");
     const rawTitle = String(formData.get("title") ?? "").trim();
     const rawCategory = String(formData.get("category") ?? "lab_report") as RecordCategory;
-    const reportDate =
-      String(formData.get("reportDate") ?? "").trim() ||
-      new Date().toISOString().slice(0, 10);
+    const rawDateInput = String(formData.get("reportDate") ?? "").trim();
+    const reportDate = rawDateInput || new Date().toISOString().slice(0, 10);
+    const dateWasAutoDefault = String(formData.get("autoDetectDate") ?? "false") === "true";
     const facility = String(formData.get("facility") ?? "").trim();
     const doctorName = String(formData.get("doctorName") ?? "").trim();
     const caregiverNotes = String(formData.get("caregiverNotes") ?? "").trim();
@@ -112,7 +112,7 @@ export async function POST(req: NextRequest) {
         mimeType = "image/jpeg";
       }
 
-      storedFileName = await saveUploadedFile(fileName, fileBuffer);
+      storedFileName = await saveUploadedFile(fileName, fileBuffer, mimeType);
 
       if (mimeType === "application/pdf") {
         const pdfRes = await extractTextFromPdf(fileBuffer);
@@ -139,25 +139,37 @@ export async function POST(req: NextRequest) {
       rawTitle ||
       (fileName ? fileName.replace(/\.[^/.]+$/, "").replace(/[_-]+/g, " ") : "Medical Report");
 
-    const { analysis, finalRawText, embedding, embeddingModel, warning } =
-      await analyzeRecordHybrid({
-        settings: db.settings,
-        mode,
-        title,
-        category,
-        reportDate,
-        mimeType,
-        fileBuffer,
-        rawText: combinedRawText,
-        pdfPageCount,
-      });
+    const {
+      analysis,
+      finalRawText,
+      extractedReportDate,
+      extractedFacility,
+      embedding,
+      embeddingModel,
+      warning,
+    } = await analyzeRecordHybrid({
+      settings: db.settings,
+      mode,
+      title,
+      category,
+      reportDate,
+      mimeType,
+      fileBuffer,
+      rawText: combinedRawText,
+      pdfPageCount,
+    });
+
+    const finalReportDate =
+      (dateWasAutoDefault || !rawDateInput) && extractedReportDate
+        ? extractedReportDate
+        : reportDate;
 
     const record: MedicalRecord = {
       id: generateId("rec"),
       title,
       category,
-      reportDate,
-      facility: facility || undefined,
+      reportDate: finalReportDate,
+      facility: facility || extractedFacility || undefined,
       doctorName: doctorName || undefined,
       uploadedAt: new Date().toISOString(),
       fileName,

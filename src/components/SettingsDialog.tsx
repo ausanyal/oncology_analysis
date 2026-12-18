@@ -6,6 +6,7 @@ import {
   Copy,
   Check,
   Cpu,
+  Database,
   KeyRound,
   RefreshCw,
   ShieldCheck,
@@ -244,6 +245,66 @@ export function SettingsDialog({
               </select>
             </div>
           </div>
+        </section>
+
+        {/* Google Cloud Storage Status */}
+        <section className="rounded-xl border border-teal-200 bg-teal-50/40 p-4 space-y-2">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <Database className="h-4 w-4 text-teal-700" />
+              <h3 className="text-sm font-semibold text-slate-900">
+                Record Storage Backend
+              </h3>
+            </div>
+            <span
+              className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-medium ${
+                health?.storage.mode === "gcs" && health?.storage.reachable
+                  ? "bg-emerald-100 text-emerald-800"
+                  : health?.storage.isCloudRun
+                    ? "bg-amber-100 text-amber-800"
+                    : "bg-stone-200 text-slate-700"
+              }`}
+            >
+              {health?.storage.mode === "gcs" && health?.storage.reachable
+                ? `GCS: gs://${health.storage.bucket}`
+                : health?.storage.isCloudRun
+                  ? "Ephemeral Disk (Set GCS_BUCKET)"
+                  : "Local Mac Disk (data/)"}
+            </span>
+          </div>
+
+          {health?.storage.mode === "gcs" && health?.storage.reachable ? (
+            <p className="text-xs text-slate-600">
+              Connected to your private Google Cloud Storage bucket{" "}
+              <code>gs://{health.storage.bucket}</code>. All uploaded Discharge
+              Summaries, PET-CT scans, Blood Reports, and Care Plan logs persist
+              permanently across Cloud Run deployments.
+            </p>
+          ) : health?.storage.error ? (
+            <p className="text-xs text-rose-700">
+              Cloud Storage bucket <code>{health.storage.bucket}</code> could
+              not be accessed: {health.storage.error}. Ensure the Cloud Run
+              service account has the <strong>Storage Object User</strong> role
+              on the bucket.
+            </p>
+          ) : (
+            <div className="rounded-lg border border-teal-200/80 bg-white p-3 text-xs text-slate-700 space-y-1.5">
+              <p className="font-medium text-slate-900">
+                Persist records in your Google Cloud project (<code>oncologyanalysis</code>):
+              </p>
+              <p className="text-slate-600">
+                1. Create a private Cloud Storage bucket in{" "}
+                <strong>asia-south1</strong> (e.g., <code>oncologyanalysis-records</code>)
+                with public access prevention enabled.
+              </p>
+              <p className="text-slate-600">
+                2. In Cloud Run → <strong>Containers</strong> →{" "}
+                <strong>Variables &amp; Secrets</strong>, add env var{" "}
+                <code>GCS_BUCKET=oncologyanalysis-records</code> and click{" "}
+                <strong>Redeploy</strong>.
+              </p>
+            </div>
+          )}
         </section>
 
         {/* Local MedGemma 2 E4B */}

@@ -95,7 +95,12 @@ export async function analyzeDocumentWithMedGemma(params: {
   mimeType: string;
   fileBuffer?: Buffer;
   rawText: string;
-}): Promise<{ analysis: RecordAnalysis; extractedText?: string }> {
+}): Promise<{
+  analysis: RecordAnalysis;
+  extractedText?: string;
+  extractedReportDate?: string;
+  extractedFacility?: string;
+}> {
   const url = cleanBaseUrl(params.baseUrl);
   const isImage = Boolean(params.fileBuffer && params.mimeType.startsWith("image/"));
 

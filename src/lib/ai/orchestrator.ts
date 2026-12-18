@@ -60,20 +60,33 @@ export async function analyzeRecordHybrid(params: {
 }): Promise<{
   analysis: RecordAnalysis;
   finalRawText: string;
+  extractedReportDate?: string;
+  extractedFacility?: string;
   embedding?: number[];
   embeddingModel?: string;
   warning?: string;
 }> {
   const apiKey = await getGeminiApiKey();
-  const ollamaHealth = await checkOllamaHealth(
-    params.settings.ollamaBaseUrl,
-    params.settings.ollamaModel
-  );
+  const isCloudRun = Boolean(process.env.K_SERVICE);
+  const ollamaHealth = isCloudRun
+    ? {
+        reachable: false,
+        baseUrl: params.settings.ollamaBaseUrl,
+        configuredModel: params.settings.ollamaModel,
+        modelInstalled: false,
+        availableModels: [],
+      }
+    : await checkOllamaHealth(
+        params.settings.ollamaBaseUrl,
+        params.settings.ollamaModel
+      );
   const ollamaReady = ollamaHealth.reachable && ollamaHealth.modelInstalled;
   const geminiReady = Boolean(apiKey);
 
   let analysis: RecordAnalysis | null = null;
   let extractedText: string | undefined;
+  let extractedReportDate: string | undefined;
+  let extractedFacility: string | undefined;
   let warning: string | undefined;
 
   const isPdf = params.mimeType === "application/pdf";
@@ -93,6 +106,8 @@ export async function analyzeRecordHybrid(params: {
     });
     analysis = res.analysis;
     extractedText = res.extractedText;
+    extractedReportDate = res.extractedReportDate;
+    extractedFacility = res.extractedFacility;
   };
 
   const tryCloud = async () => {
@@ -111,6 +126,8 @@ export async function analyzeRecordHybrid(params: {
     });
     analysis = res.analysis;
     extractedText = res.extractedText;
+    extractedReportDate = res.extractedReportDate;
+    extractedFacility = res.extractedFacility;
   };
 
   if (params.mode === "local_medgemma") {
@@ -228,6 +245,8 @@ export async function analyzeRecordHybrid(params: {
   return {
     analysis,
     finalRawText,
+    extractedReportDate,
+    extractedFacility,
     embedding,
     embeddingModel,
     warning,

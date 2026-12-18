@@ -8,11 +8,20 @@ import type {
   DatabaseState,
   MedicalRecord,
 } from "./types";
+import {
+  gcsDeleteObject,
+  gcsDownloadObject,
+  gcsUploadObject,
+  getConfiguredGcsBucket,
+} from "./gcs";
 
-const DATA_DIR = path.join(process.cwd(), "data");
+const DATA_DIR = process.env.DATA_DIR?.trim() || path.join(process.cwd(), "data");
 const UPLOADS_DIR = path.join(DATA_DIR, "uploads");
 const DB_FILE = path.join(DATA_DIR, "baba-care-db.json");
 const ENV_LOCAL_FILE = path.join(process.cwd(), ".env.local");
+
+const GCS_DB_OBJECT = "db/baba-care-db.json";
+const GCS_UPLOADS_PREFIX = "uploads/";
 
 export const DEFAULT_CARE_PLAN: CarePlanState = {
   uhid: "",
@@ -54,7 +63,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   useGeminiEmbeddings: true,
 };
 
-async function ensureDirs(): Promise<void> {
+async function ensureLocalDirs(): Promise<void> {
   await fs.mkdir(DATA_DIR, { recursive: true });
   await fs.mkdir(UPLOADS_DIR, { recursive: true });
 }
@@ -67,39 +76,59 @@ export function generateId(prefix = "rec"): string {
   return `${prefix}_${crypto.randomBytes(6).toString("hex")}`;
 }
 
+function hydrateDatabase(parsed: Partial<DatabaseState>): DatabaseState {
+  return {
+    version: parsed.version ?? 1,
+    settings: { ...DEFAULT_SETTINGS, ...(parsed.settings ?? {}) },
+    records: Array.isArray(parsed.records) ? parsed.records : [],
+    chatMessages: Array.isArray(parsed.chatMessages) ? parsed.chatMessages : [],
+    carePlan: parsed.carePlan
+      ? {
+          ...DEFAULT_CARE_PLAN,
+          ...parsed.carePlan,
+          weightLog: Array.isArray(parsed.carePlan.weightLog)
+            ? parsed.carePlan.weightLog
+            : DEFAULT_CARE_PLAN.weightLog,
+          methotrexateLog: Array.isArray(parsed.carePlan.methotrexateLog)
+            ? parsed.carePlan.methotrexateLog
+            : [],
+        }
+      : { ...DEFAULT_CARE_PLAN },
+  };
+}
+
+function createInitialDatabase(): DatabaseState {
+  return {
+    version: 1,
+    settings: { ...DEFAULT_SETTINGS },
+    records: [],
+    chatMessages: [],
+    carePlan: { ...DEFAULT_CARE_PLAN },
+  };
+}
+
 export async function readDatabase(): Promise<DatabaseState> {
-  await ensureDirs();
+  const bucket = getConfiguredGcsBucket();
+  if (bucket) {
+    const buf = await gcsDownloadObject(bucket, GCS_DB_OBJECT);
+    if (!buf) {
+      const initial = createInitialDatabase();
+      await writeDatabase(initial);
+      return initial;
+    }
+    const parsed = JSON.parse(buf.toString("utf-8")) as Partial<DatabaseState>;
+    return hydrateDatabase(parsed);
+  }
+
+  await ensureLocalDirs();
   try {
     const raw = await fs.readFile(DB_FILE, "utf-8");
     const parsed = JSON.parse(raw) as Partial<DatabaseState>;
-    return {
-      version: parsed.version ?? 1,
-      settings: { ...DEFAULT_SETTINGS, ...(parsed.settings ?? {}) },
-      records: Array.isArray(parsed.records) ? parsed.records : [],
-      chatMessages: Array.isArray(parsed.chatMessages) ? parsed.chatMessages : [],
-      carePlan: parsed.carePlan
-        ? {
-            ...DEFAULT_CARE_PLAN,
-            ...parsed.carePlan,
-            weightLog: Array.isArray(parsed.carePlan.weightLog)
-              ? parsed.carePlan.weightLog
-              : DEFAULT_CARE_PLAN.weightLog,
-            methotrexateLog: Array.isArray(parsed.carePlan.methotrexateLog)
-              ? parsed.carePlan.methotrexateLog
-              : [],
-          }
-        : { ...DEFAULT_CARE_PLAN },
-    };
+    return hydrateDatabase(parsed);
   } catch (err: unknown) {
     const code = (err as NodeJS.ErrnoException)?.code;
     if (code === "ENOENT") {
-      const initial: DatabaseState = {
-        version: 1,
-        settings: { ...DEFAULT_SETTINGS },
-        records: [],
-        chatMessages: [],
-        carePlan: { ...DEFAULT_CARE_PLAN },
-      };
+      const initial = createInitialDatabase();
       await writeDatabase(initial);
       return initial;
     }
@@ -108,19 +137,44 @@ export async function readDatabase(): Promise<DatabaseState> {
 }
 
 export async function writeDatabase(state: DatabaseState): Promise<void> {
-  await ensureDirs();
+  const payload = JSON.stringify(state, null, 2);
+  const bucket = getConfiguredGcsBucket();
+  if (bucket) {
+    await gcsUploadObject(bucket, GCS_DB_OBJECT, payload, "application/json");
+    return;
+  }
+
+  await ensureLocalDirs();
   const tmpFile = `${DB_FILE}.${crypto.randomBytes(4).toString("hex")}.tmp`;
-  await fs.writeFile(tmpFile, JSON.stringify(state, null, 2), "utf-8");
+  await fs.writeFile(tmpFile, payload, "utf-8");
   await fs.rename(tmpFile, DB_FILE);
 }
 
 export async function saveUploadedFile(
   originalName: string,
-  buffer: Buffer
+  buffer: Buffer,
+  mimeType = "application/octet-stream"
 ): Promise<string> {
-  await ensureDirs();
-  const ext = path.extname(originalName).replace(/[^a-zA-Z0-9.]/g, "").slice(0, 12);
-  const safeStoredName = `${Date.now()}_${crypto.randomBytes(5).toString("hex")}${ext || ".bin"}`;
+  const ext = path
+    .extname(originalName)
+    .replace(/[^a-zA-Z0-9.]/g, "")
+    .slice(0, 12);
+  const safeStoredName = `${Date.now()}_${crypto
+    .randomBytes(5)
+    .toString("hex")}${ext || ".bin"}`;
+
+  const bucket = getConfiguredGcsBucket();
+  if (bucket) {
+    await gcsUploadObject(
+      bucket,
+      `${GCS_UPLOADS_PREFIX}${safeStoredName}`,
+      buffer,
+      mimeType
+    );
+    return safeStoredName;
+  }
+
+  await ensureLocalDirs();
   const targetPath = path.join(UPLOADS_DIR, safeStoredName);
   await fs.writeFile(targetPath, buffer);
   return safeStoredName;
@@ -128,12 +182,31 @@ export async function saveUploadedFile(
 
 export async function readUploadedFile(storedFileName: string): Promise<Buffer> {
   const safeBase = path.basename(storedFileName);
+  const bucket = getConfiguredGcsBucket();
+  if (bucket) {
+    const buf = await gcsDownloadObject(bucket, `${GCS_UPLOADS_PREFIX}${safeBase}`);
+    if (!buf) {
+      throw new Error("Stored file not found in Cloud Storage.");
+    }
+    return buf;
+  }
+
   return fs.readFile(path.join(UPLOADS_DIR, safeBase));
 }
 
 export async function deleteUploadedFile(storedFileName?: string): Promise<void> {
   if (!storedFileName) return;
   const safeBase = path.basename(storedFileName);
+  const bucket = getConfiguredGcsBucket();
+  if (bucket) {
+    try {
+      await gcsDeleteObject(bucket, `${GCS_UPLOADS_PREFIX}${safeBase}`);
+    } catch {
+      // Ignore delete error if already absent
+    }
+    return;
+  }
+
   try {
     await fs.unlink(path.join(UPLOADS_DIR, safeBase));
   } catch {
@@ -200,7 +273,7 @@ export async function updateSettings(
 }
 
 /**
- * Reads GEMINI_API_KEY from process.env or .env.local (so newly saved keys work without restart).
+ * Reads GEMINI_API_KEY from process.env (Cloud Run env/secrets) or local .env.local.
  */
 export async function getGeminiApiKey(): Promise<string | null> {
   try {
@@ -211,7 +284,7 @@ export async function getGeminiApiKey(): Promise<string | null> {
       if (cleaned) return cleaned;
     }
   } catch {
-    // .env.local doesn't exist yet
+    // .env.local doesn't exist (normal on Cloud Run)
   }
   const envVal = process.env.GEMINI_API_KEY?.trim();
   return envVal || null;
@@ -219,29 +292,37 @@ export async function getGeminiApiKey(): Promise<string | null> {
 
 export async function saveGeminiApiKey(apiKey: string): Promise<void> {
   const cleaned = apiKey.trim();
-  let existing = "";
-  try {
-    existing = await fs.readFile(ENV_LOCAL_FILE, "utf-8");
-  } catch {
-    existing = "";
-  }
-
-  const lines = existing
-    .split(/\r?\n/)
-    .filter((line) => line.trim() !== "" && !line.startsWith("GEMINI_API_KEY="));
-
   if (cleaned) {
-    lines.push(`GEMINI_API_KEY=${cleaned}`);
     process.env.GEMINI_API_KEY = cleaned;
   } else {
     delete process.env.GEMINI_API_KEY;
   }
 
-  await fs.writeFile(
-    ENV_LOCAL_FILE,
-    lines.length ? `${lines.join("\n")}\n` : "",
-    { encoding: "utf-8", mode: 0o600 }
-  );
+  // On Cloud Run, .env.local persistence is ephemeral; still write locally when writable
+  try {
+    let existing = "";
+    try {
+      existing = await fs.readFile(ENV_LOCAL_FILE, "utf-8");
+    } catch {
+      existing = "";
+    }
+
+    const lines = existing
+      .split(/\r?\n/)
+      .filter((line) => line.trim() !== "" && !line.startsWith("GEMINI_API_KEY="));
+
+    if (cleaned) {
+      lines.push(`GEMINI_API_KEY=${cleaned}`);
+    }
+
+    await fs.writeFile(
+      ENV_LOCAL_FILE,
+      lines.length ? `${lines.join("\n")}\n` : "",
+      { encoding: "utf-8", mode: 0o600 }
+    );
+  } catch {
+    // Ignore read-only filesystem errors in containerized cloud runtimes
+  }
 }
 
 export function maskApiKey(key: string | null): string | null {

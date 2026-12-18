@@ -116,7 +116,12 @@ export async function analyzeDocumentWithGemini(params: {
   mimeType: string;
   fileBuffer?: Buffer;
   rawText?: string;
-}): Promise<{ analysis: RecordAnalysis; extractedText?: string }> {
+}): Promise<{
+  analysis: RecordAnalysis;
+  extractedText?: string;
+  extractedReportDate?: string;
+  extractedFacility?: string;
+}> {
   const promptText = buildDocumentAnalysisPrompt({
     patientName: params.patientName,
     title: params.title,
