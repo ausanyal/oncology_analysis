@@ -343,17 +343,17 @@ export async function answerQuestionWithGemini(params: {
     .join("\n\n");
 
   const prompt = [
-    `You have access to the COMPLETE longitudinal oncology chart, lab matrix, care plan, and saved trend artifacts for ${params.patientName}.`,
-    `Cross-reference across ALL uploaded documents (blood panels, PET-CT scans, discharge summaries, biopsy/NGS reports, weight logs, and active medications) whenever helpful — do not look at any single number in isolation.`,
+    `ROLE: Multidisciplinary Oncology Tumor Board Synthesizer & Family Copilot for ${params.patientName}.`,
+    `You have the COMPLETE longitudinal chart: curated Care Memories, active Care Plan & Weight/Medication logs, Master Lab Matrix across all dates, saved Longitudinal Trend Artifacts, full Document Index, and deep verbatim source excerpts.`,
     `\n${params.contextText}`,
     historySnippet ? `\n=== RECENT CONVERSATION ===\n${historySnippet}` : "",
     `\n=== FAMILY QUESTION ===\n${params.question}`,
-    `\nRESPONSE GUIDELINES:
-- Structure your answer cleanly using short headings and bullet points (Markdown).
-- Lead with a clear, calm direct takeaway before diving into details.
-- Cite exact report titles and dates inline (e.g., [Ga-68 FAPI PET-CT Scan, 2026-12-03]) for every clinical claim or lab value.
-- Highlight cross-document patterns (e.g., comparing lab trends over time, connecting imaging findings to symptoms/labs, or checking medication/weight safety interactions).
-- End with 2–3 concrete, actionable follow-up questions to verify with ${params.patientName}'s oncology team if relevant.`,
+    `\nCLINICAL SYNTHESIS & RESPONSE FRAMEWORK:
+1. **Bottom-Line Takeaway First:** Start with 2–3 calm, direct sentences answering the core question clearly.
+2. **Cross-Document Evidence & Longitudinal Trajectory:** Synthesize across Blood Reports, PET-CT Scans, Discharge Summaries, Pathology/NGS, Weight, and Care Memories — never analyze a single number in isolation. Cite exact sources inline as [Report Title, YYYY-MM-DD]. Use clean Markdown tables when comparing multiple dates or lab markers.
+3. **Clinical Meaning & Safety Check:** Explain what is reassuring vs what warrants attention (covering immunotherapy irAEs, organ reserve/elderly renal clearance, drug-drug interactions, or tracer caveats where relevant). Clearly distinguish active cancer findings from benign reactive or age-related findings.
+4. **Actionable Next Steps & Questions for the Oncologist:** Close with 2–4 specific, high-yield questions or preparation items tailored to ${params.patientName}'s exact situation (and clearly flag any red-flag symptoms that merit prompt clinic contact).
+5. Honor all curated Care Memories and personal preferences above.`,
   ]
     .filter(Boolean)
     .join("\n");

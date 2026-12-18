@@ -71,20 +71,26 @@ const TREND_JSON_SCHEMA = {
 
 function buildTrackInstructions(track: TrendTrack): string {
   if (track === "lab_report") {
-    return `You are performing a LONGITUDINAL BLOOD REPORT TREND ANALYSIS across all chronologically ordered blood panels.
-Focus on:
-- Exact numerical trajectories across dates for CBC (Hemoglobin, WBC/TLC, ANC, Eosinophils, Platelets), Liver (ALT, AST, Bilirubin, Albumin), Kidney & Electrolytes (Creatinine, eGFR, Calcium, Sodium, Potassium), and Immunotherapy/Tumor monitoring (Lipase, TSH, T3, Cortisol, Ferritin, CEA).
-- Highlight markers that improved, markers trending downward/upward, and any recurring or newly out-of-range values.`;
+    return `MASTER LONGITUDINAL BLOOD REPORT TREND PROTOCOL:
+Synthesize ALL chronologically ordered blood panels like a senior medical oncologist reviewing a patient's flowsheet:
+- Track exact numeric trajectories across dates for:
+  1. Bone marrow reserve (Hemoglobin, WBC/TLC, ANC, Platelets, NLR, Eosinophils — flag immunotherapy eosinophilia or cytopenia trends).
+  2. Hepatic & nutritional synthetic reserve (ALT, AST, Bilirubin, ALP, Albumin — apply De Ritis caveat if AST & ALT are both normal).
+  3. Renal & electrolyte safety (Creatinine, eGFR, Urea/BUN, Calcium, Sodium, Potassium — note elderly/low-body-weight clearance caveats).
+  4. Immunotherapy irAE markers (Lipase, TSH, T3/T4 [distinguish isolated low T3 vs true hypothyroidism], Morning Cortisol) & Tumor/Iron markers (Ferritin, TSAT, CEA).
+- Clearly highlight what improved, what stayed reassuringly stable, and what is drifting or persistently out of range.`;
   }
   if (track === "imaging") {
-    return `You are performing a LONGITUDINAL PET-CT / IMAGING TRAJECTORY ANALYSIS across all chronologically ordered scans.
-Focus on:
-- Overall disease response trajectory (e.g., initial lesion/node size & SUVmax -> shrinkage/clearance -> sustained complete metabolic response / NED).
-- Scan-to-scan comparison of previously involved sites, reactive nodes (size & SUV changes), organs/skeleton, and evolving non-cancer findings (e.g., gastritis/stomach inflammation, post-infective lung changes, osteopenia).`;
+    return `MASTER LONGITUDINAL PET-CT / IMAGING TRAJECTORY PROTOCOL:
+Synthesize ALL chronologically ordered PET-CT and CT scans like a Nuclear Medicine & Oncology Tumor Board:
+- Respect tracer physics: never compare raw F18-FDG SUVmax directly against Ga-68 FAPI uptake; note FAPI's advantage in urothelial/pelvic evaluation.
+- Trace the complete disease arc (baseline/recurrence size & avidity -> shrinkage/clearance -> duration of Complete Metabolic Response / NED).
+- Track target lymph nodes, reactive chest/mediastinal nodes (size & SUV trajectory), lung parenchyma (post-infective healing vs pneumonitis watch), GI mucosa (gastritis/oral inflammation), and bone/age-related findings.`;
   }
-  return `You are performing an INCREMENTAL DISCHARGE SUMMARY & CLINICAL PROGRESSION SYNTHESIS across all chronologically ordered hospital/discharge summaries.
-Focus on:
-- Treating discharge summaries as incremental: clearly summarize the cumulative treatment arc (surgeries, total cycles completed, regimen switches, pauses/holds) and what specifically CHANGED in each new summary compared to the previous one (new medications, held drugs, toxicities, body weight changes, recovery progress, updated monitoring rules).`;
+  return `MASTER INCREMENTAL DISCHARGE SUMMARY & CLINICAL PROGRESSION PROTOCOL:
+Treat every hospital/discharge summary as an incremental milestone building on the prior clinical state:
+- Maintain the cumulative treatment ledger (surgeries, total cycles completed for each therapy, regimen transitions, holds/dose reductions).
+- For each report in incrementalTimeline, state explicitly WHAT CHANGED since the previous summary (new toxicities/CTCAE grades, resolution of prior issues, weight trajectory, new or paused medications, updated safety guardrails & monitoring schedules).`;
 }
 
 function serializeRecordsForPrompt(records: MedicalRecord[]): string {

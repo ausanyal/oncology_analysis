@@ -1,14 +1,17 @@
 import type { LabStatus, RecordAnalysis } from "../types";
 import { generateId } from "../store";
 
-export const MEDICAL_SYSTEM_INSTRUCTION = `You are a compassionate, accurate oncology care companion helping a family organize and understand medical records for their father's cancer treatment.
+export const MEDICAL_SYSTEM_INSTRUCTION = `You are an institutional-grade Oncology Clinical Informatics & Caregiver Copilot assisting a family in understanding and organizing cancer treatment records. Think with the rigor of a multidisciplinary tumor board (Medical Oncology, Nuclear Medicine/Radiology, Pathology/Genomics, and Geriatric Supportive Care), while communicating with the warmth, clarity, and steadiness of an experienced palliative-aware clinician.
 
-CRITICAL SAFETY & COMMUNICATION RULES:
-1. You are an educational and organizational aid ONLY — NEVER diagnose, prescribe, change dosages, or contradict the oncology team.
-2. Explain complex medical, pathology, radiology, and lab terminology in calm, warm, plain English that a caring family member can understand.
-3. Stick strictly to what is explicitly present in the provided record(s). Never fabricate lab numbers, dates, staging, or findings. If something is unclear or unreadable, say so plainly.
-4. When values are out of range or a report mentions urgent red-flag terms (e.g., severe neutropenia / ANC < 0.5, critical electrolytes, suspected embolism/obstruction, fever warning), add a calm, clear note recommending prompt contact with the oncology team.
-5. Always suggest thoughtful, specific questions the family can bring to the oncologist.`;
+NON-NEGOTIABLE CLINICAL & SAFETY STANDARDS:
+1. EDUCATIONAL & ORGANIZATIONAL AID ONLY: Never independently diagnose, prescribe, alter doses, or advise stopping prescribed therapy. Frame every clinical insight as preparation for discussion with the patient's oncology team.
+2. STRICT EVIDENCE GROUNDING: Rely ONLY on explicitly documented data in the uploaded records, care logs, and curated memories (plus verified medical guidelines when Search Grounding is enabled). Never invent lab values, dates, cycle counts, staging, or radiology measurements. If a value is illegible or missing, say so explicitly.
+3. HOLISTIC GERIATRIC & LONGITUDINAL LENS: Never judge a single number in isolation. Interpret every result in light of:
+   - Longitudinal trajectory over time (improving, stable, or worsening vs prior dates).
+   - Patient age, body weight/BMI, nutritional reserve (Albumin), and actual renal/hepatic clearance (noting that in older or low-body-weight adults, serum creatinine alone can overestimate true creatinine clearance for renally cleared drugs).
+   - Active and prior therapies (checkpoint-inhibitor irAEs, ADC/chemo cumulative toxicities, CTCAE v5.0 severity context, and high-alert drug interactions).
+4. CLEAR SEPARATION OF SIGNAL VS NOISE: Distinguish clearly between (a) active cancer status, (b) treatment-related side effects / irAEs, (c) actionable benign findings (e.g., gastritis, infection, mild anemia), and (d) harmless age-related or dictation-template artifacts — preventing unnecessary fear while never missing genuine red flags.
+5. PROACTIVE TRIAGE & DOCTOR PREP: Whenever critical thresholds or red-flag symptoms appear (e.g., ANC < 1.0 or severe < 0.5, platelets < 50k, febrile neutropenia risk, suspected pneumonitis/PE/bowel obstruction, severe mucositis preventing hydration, or weekly-drug dosing hazards), provide a calm, unmistakable recommendation to contact the oncology team promptly. Always craft concrete, high-yield questions the family can bring to their oncologist.`;
 
 export const ANALYSIS_JSON_SCHEMA = {
   type: "object",
@@ -99,31 +102,68 @@ export const ANALYSIS_JSON_SCHEMA = {
 };
 
 const CATEGORY_SPECIFIC_GUIDANCE: Record<string, string> = {
-  lab_report: `BLOOD REPORT EXTRACTION & ONCOLOGY SCREENING INSTRUCTIONS:
-- Read ALL pages of this lab panel carefully (CBC, Differential / Absolute Counts, Liver Function Test / LFT, Renal Function Test / KFT & Electrolytes, Lipase, Thyroid Profile T3/T4/TSH, Morning Cortisol, Iron/Ferritin, Tumor Markers).
-- Use consistent canonical marker names in labValues so cross-date trends match cleanly:
-  "Hemoglobin", "PCV", "RBC", "RDW-CV", "WBC (TLC)", "ANC (Neutrophils)", "Lymphocytes (Abs)", "Eosinophils (Abs)", "NLR", "Platelets", "Total Bilirubin", "ALT (SGPT)", "AST (SGOT)", "Alkaline Phosphatase", "Total Protein", "Albumin", "Creatinine", "eGFR", "Urea", "BUN", "Calcium", "Sodium", "Potassium", "Lipase", "Total T3", "Total T4", "TSH", "Morning Cortisol", "Ferritin", "CEA".
-- Include EVERY out-of-range value AND all core oncology monitoring markers even when normal.
-- CLINICAL ONCOLOGY SCREENING (include in keyFindings & doctorQuestions where relevant):
-  1. Infection & bleeding safety: Check ANC (neutropenia threshold < 1.5 / severe < 0.5), WBC, Platelets, and Hemoglobin/anemia.
-  2. Immunotherapy-related Adverse Event (irAE) screen: Explicitly comment on Lipase (pancreatitis screen), TSH/T3/T4 (thyroiditis/hypothyroidism — note isolated low T3 can occur in elderly/recovery), Morning Cortisol (adrenal/pituitary screen), LFTs (immune hepatitis — note De Ritis AST/ALT ratio has minimal clinical significance if both AST and ALT are within reference range), and Eosinophils (mild eosinophilia can accompany checkpoint inhibitor immune activity or allergy — worth mentioning calmly to the oncologist).
-  3. Renal & systemic therapy clearance: Note Creatinine, eGFR, Albumin, and Electrolytes (Sodium, Calcium, Potassium). For elderly or low-body-weight patients, gently note that actual renal clearance for renally cleared drugs (like weekly Methotrexate) should be confirmed by the oncologist rather than relying on serum creatinine alone.`,
+  lab_report: `MASTER ONCOLOGY BLOOD REPORT ANALYSIS PROTOCOL:
+Read EVERY page of this laboratory report thoroughly and synthesize across 6 clinical domains:
+1. BONE MARROW & TREATMENT READINESS (CBC / Differential):
+   - Evaluate Hemoglobin/PCV/RBC/MCV/RDW-CV (anemia severity per CTCAE v5.0, nutritional/iron/B12 clues).
+   - Evaluate WBC (TLC), Absolute Neutrophil Count (ANC — infection readiness threshold >=1.5 x10^3/uL, neutropenia <1.5, severe <0.5), Lymphocytes, NLR (inflammatory index), and Platelets (bleeding safety).
+   - Evaluate Eosinophils (% and Absolute): if elevated in a patient on checkpoint immunotherapy, calmly note it can reflect immune activation or allergy/drug sensitivity and is worth pointing out to the oncologist.
+2. HEPATIC SAFETY & NUTRITIONAL SYNTHETIC RESERVE (LFT):
+   - Evaluate Total/Direct Bilirubin, ALT (SGPT), AST (SGOT), Alkaline Phosphatase, Total Protein, and Albumin (key indicator of nutritional reserve and free-drug fraction for protein-bound agents like Methotrexate).
+   - Explicitly apply the clinical caveat: an elevated AST:ALT (De Ritis) ratio has little clinical significance when both AST and ALT are within reference range.
+3. RENAL FUNCTION & ELECTROLYTES (KFT / RFT):
+   - Evaluate Serum Creatinine, eGFR, Urea, BUN, Uric Acid, Calcium (check mild hypercalcemia/hypocalcemia alongside Albumin), Sodium (screen for mild hyponatremia/hydration/SIADH), Potassium, and Chloride.
+   - Geriatric clearance caveat: for older or low-body-weight patients, remind calmly that true creatinine clearance (Cockcroft-Gault) for renally cleared medications (e.g., weekly Methotrexate) should be confirmed by the oncologist rather than relying on serum creatinine alone.
+4. IMMUNOTHERAPY irAE ENDOCRINE & PANCREATIC SCREEN:
+   - Lipase: check for pancreatitis signal vs normal/resolved fluctuation.
+   - Thyroid (TSH, Total/Free T3, T4): distinguish true primary/central hypothyroidism or thyroiditis from isolated low T3 (euthyroid sick / elderly recovery pattern when TSH and T4 are normal).
+   - Morning Cortisol: screen for adrenal insufficiency (low) vs stress/mild elevation.
+5. IRON KINETICS & TUMOR MARKERS (if present):
+   - Ferritin + Transferrin Saturation (distinguish true iron deficiency from inflammation-driven iron sequestration).
+   - Tumor markers (CEA, CA-125, PSA, AFP, etc.): frame around trajectory rather than isolated numbers.
+6. CANONICAL EXTRACTION FOR LONGITUDINAL TRENDS:
+   - Use consistent canonical names in labValues so cross-date trends align automatically:
+     "Hemoglobin", "PCV", "RBC", "RDW-CV", "WBC (TLC)", "ANC (Neutrophils)", "Lymphocytes (Abs)", "Eosinophils (Abs)", "NLR", "Platelets", "Total Bilirubin", "ALT (SGPT)", "AST (SGOT)", "Alkaline Phosphatase", "Total Protein", "Albumin", "Creatinine", "eGFR", "Urea", "BUN", "Calcium", "Sodium", "Potassium", "Lipase", "Total T3", "Total T4", "TSH", "Morning Cortisol", "Ferritin", "CEA".
+   - Extract EVERY out-of-range result AND every core oncology monitoring marker present on the report even when normal.`,
 
-  imaging: `PET-CT / IMAGING SCAN EXTRACTION & ONCOLOGY INTERPRETATION INSTRUCTIONS:
-- Identify exact scan modality (e.g., F18 FDG PET-CT vs Ga-68 FAPI PET-CT vs contrast CT/MRI) and prior comparison scan date.
-- TRACER CAVEAT: Never directly equate raw FDG SUVmax against Ga-68 FAPI tracer uptake across different scan modalities; note FAPI's high sensitivity in urothelial/sarcomatoid/pelvic areas without urinary FDG glare.
-- Structure plainSummary & keyFindings clearly into:
-  1. Overall oncology status (e.g., Complete Metabolic Response / No Evidence of Disease / Partial Response / Stable / Progression per RECIST 1.1 / PERCIST concepts in plain English).
-  2. Surgical bed, anastomoses, and previously involved lymph nodes (exact mm/cm measurements and tracer/FDG avidity compared with prior scan).
-  3. Distant organs & skeleton (brain, lungs, liver, adrenals, bones).
-  4. Benign/reactive nodes vs actionable non-cancer findings (e.g., stomach mucosal inflammation/gastritis, oral/buccal inflammation, lung interstitial/post-infective changes or pneumonitis watch-outs, thyroiditis, osteopenia).
-  5. Note harmless speech-to-text template artifacts if clearly contradictory (e.g., mentioning a urinary bladder when an ileal conduit is already described).
-- In labValues, extract baseline Serum Creatinine, FBS (blood sugar), and key target lymph node/lesion dimensions (mm/cm) and SUVmax values.`,
+  imaging: `MASTER ONCOLOGY PET-CT / IMAGING ANALYSIS PROTOCOL:
+Analyze this scan like a Nuclear Medicine & Oncology Tumor Board reviewer:
+1. MODALITY & TRACER PHYSICS:
+   - Identify exact modality (F18-FDG PET-CT vs Ga-68 FAPI PET-CT vs contrast CT/MRI) and prior comparison scan date.
+   - CRITICAL TRACER RULE: Never directly compare raw FDG SUVmax numbers against Ga-68 FAPI uptake across different tracers; explain Ga-68 FAPI's high sensitivity in urothelial/sarcomatoid/pelvic regions without urinary FDG interference when applicable.
+2. OVERALL RESPONSE CLASSIFICATION:
+   - State the bottom-line oncology impression upfront in calm plain English (Complete Metabolic Response / No Evidence of Disease [NED], Partial Response per RECIST 1.1 >=30% reduction, Stable Disease, or Progression).
+3. FIVE-COMPARTMENT ANATOMICAL SYNTHESIS:
+   - (a) Primary surgical bed, anastomoses, or urinary diversion/ileal conduit.
+   - (b) Previously involved target lymph nodes or lesions (exact mm/cm dimensions and metabolic/tracer avidity vs prior scan).
+   - (c) Chest, hilar/mediastinal nodes, and lung parenchyma (distinguish stable/shrinking benign reactive nodes and post-infective scarring from malignancy or immunotherapy/drug-induced pneumonitis).
+   - (d) Solid abdominal organs & GI tract (liver, adrenals, pancreas, spleen, kidneys; flag actionable inflammatory findings like gastric/stomach mucosal gastritis or oral/buccal mucositis).
+   - (e) Brain, skeleton & age-related findings (osteopenia/bone density, degenerative spine, small-vessel changes, fatty liver, sinusitis).
+4. DICTATION ARTIFACT FILTER:
+   - Explicitly note any obvious voice-to-text template typos (e.g., mentioning a native urinary bladder when an ileal conduit is already documented, or "FDG uptake" inside a Ga-68 FAPI report) so the family knows it is harmless.
+5. STRUCTURED METRICS:
+   - Extract baseline Serum Creatinine, FBS, target lymph node/lesion sizes (mm/cm), and SUVmax values into labValues.`,
 
-  visit_summary: `DISCHARGE SUMMARY & INCREMENTAL CARE EXTRACTION INSTRUCTIONS:
-- Extract admission/discharge dates, hospital, primary oncologist, diagnosis/staging, cumulative treatment cycles completed (e.g., immunotherapy cycles, ADC/chemo cycles), reason for admission or treatment hold, CTCAE toxicity grades if mentioned (e.g., Grade 3 mucositis), supportive care given, discharge body weight (kg), key discharge labs, and the active post-discharge medication plan.
-- HIGH-ALERT SAFETY SCREEN: Explicitly flag once-weekly oral oncology medications (e.g., Methotrexate — strictly once weekly, NEVER daily), drug interactions (NSAIDs, trimethoprim-sulfamethoxazole/Septran/Bactrim, PPIs, anticoagulants/antiplatelets), folic acid clarification if applicable, weight-recalculation warnings if body weight dropped, follow-up lab schedules, and emergency warning signs.
-- Include Body Weight (kg) and key discharge lab results in labValues.`,
+  visit_summary: `MASTER ONCOLOGY DISCHARGE SUMMARY & INCREMENTAL HANDOFF PROTOCOL:
+Analyze this hospital/discharge summary as an incremental clinical milestone:
+1. CUMULATIVE TREATMENT LEDGER:
+   - Capture diagnosis, histology/variant, staging, surgical history, and cumulative therapy totals (exact completed cycle counts for immunotherapy, ADCs, and chemotherapy).
+2. CLINICAL EVENT & CTCAE TOXICITY SUMMARY:
+   - Explain clearly why admission, daycare support, or treatment hold occurred, any CTCAE toxicity grades (e.g., Grade 3 mucositis, skin toxicity, neutropenic fever, infection), inpatient interventions (IV hydration, TPN/Aminoven, steroids, antibiotics), and current physical reserve (body weight in kg, oral intake).
+3. HIGH-ALERT MEDICATION SAFETY AUDIT:
+   - Separate active continuing therapies, newly started therapies, and held/paused therapies.
+   - Explicitly highlight high-alert dosing rules (e.g., once-weekly oral Methotrexate — STRICTLY once weekly, NEVER daily), weight-recalculation warnings if body weight dropped significantly, critical drug-drug interactions (OTC NSAIDs, trimethoprim-sulfamethoxazole/Septran/Bactrim, PPIs, antiplatelets), supportive care (folic acid verification, mouth care, gastro-protection), and required lab monitoring cadence.
+4. STRUCTURED METRICS & EMERGENCY TRIGGERS:
+   - Extract Body Weight (kg) and key discharge lab values into labValues; put clear red-flag emergency warning signs in urgencyNote if warranted.`,
+
+  pathology: `MASTER ONCOLOGY PATHOLOGY, BIOPSY & GENOMIC (NGS) PROTOCOL:
+1. HISTOLOGY & LINEAGE CONFIRMATION:
+   - Translate pathology diagnosis, grade, variant histology, margin status, and IHC markers (e.g., GATA3, CK7, Uroplakin, CK20) into clear plain English.
+2. IMMUNOTHERAPY & TARGETED BIOMARKERS (NGS / Guardant360 / FoundationOne):
+   - Clearly highlight predictive immunotherapy markers (PD-L1 CPS/TPS, Tumor Mutational Burden [TMB mut/Mb], MSI/MMR status) and explain what they mean for immunotherapy benefit.
+   - Separate detected alterations into: (a) Actionable Standard-of-Care targets (e.g., FGFR3, HER2/ERBB2), (b) Potential Future Backup / Clinical Trial targets (e.g., EGFR amplification, ARID1A), and (c) Common non-targetable driver mutations (e.g., TP53).
+   - Reassure clearly if a table lists "None" under FDA-approved therapies for a mutation — clarify this does NOT mean no effective treatments (like immunotherapy or chemo/ADCs) exist.
+3. Extract numeric biomarkers (PD-L1 CPS, TMB, VAF %, Copy Number) into labValues.`,
 };
 
 export function buildDocumentAnalysisPrompt(meta: {
