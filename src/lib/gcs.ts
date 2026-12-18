@@ -142,9 +142,10 @@ export async function checkGcsBucketAccess(
 ): Promise<{ reachable: boolean; error?: string }> {
   try {
     const token = await getAccessToken();
+    // Uses objects.list (included in least-privilege Storage Object User role)
     const url = `https://storage.googleapis.com/storage/v1/b/${encodeURIComponent(
       bucket
-    )}?fields=name,location`;
+    )}/o?maxResults=1&fields=items/name`;
     const res = await fetch(url, {
       headers: { Authorization: `Bearer ${token}` },
       cache: "no-store",
