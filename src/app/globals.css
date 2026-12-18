@@ -1,0 +1,72 @@
+@import "tailwindcss";
+
+@theme inline {
+  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", ui-sans-serif, system-ui, sans-serif;
+  --font-serif: "Iowan Old Style", "New York", Georgia, Cambria, ui-serif, serif;
+  --font-mono: "SF Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
+
+:root {
+  color-scheme: light;
+}
+
+/* Native <dialog> styling with top-layer backdrop */
+dialog.baba-dialog {
+  margin: auto;
+  padding: 0;
+  border: 1px solid #d9e1de;
+  border-radius: 1rem;
+  background: #ffffff;
+  color: #17212b;
+  box-shadow: 0 24px 60px -16px rgba(15, 35, 38, 0.25);
+  max-width: min(94vw, 44rem);
+  width: 100%;
+  max-height: 90dvh;
+  overflow: hidden;
+}
+
+dialog.baba-dialog::backdrop {
+  background-color: rgba(15, 28, 34, 0.45);
+  backdrop-filter: blur(3px);
+}
+
+/* Post-interaction form validation per Modern Web Guidance (:user-invalid) */
+.baba-input:user-invalid,
+.baba-input.user-invalid-fallback {
+  border-color: #c93b2b;
+  background-color: #fff6f5;
+}
+
+.baba-input:user-invalid:focus,
+.baba-input.user-invalid-fallback:focus {
+  outline-color: #c93b2b;
+}
+
+.baba-field-error {
+  display: none;
+  color: #b42318;
+  font-size: 0.78rem;
+  margin-top: 0.3rem;
+}
+
+.baba-field:has(.baba-input:user-invalid) .baba-field-error,
+.baba-field:has(.baba-input.user-invalid-fallback) .baba-field-error {
+  display: block;
+}
+
+/* Clean print layout for Oncologist Visit Prep */
+@media print {
+  body {
+    background: #ffffff !important;
+  }
+  .no-print {
+    display: none !important;
+  }
+  .print-only-full {
+    width: 100% !important;
+    max-width: none !important;
+    box-shadow: none !important;
+    border: none !important;
+    padding: 0 !important;
+  }
+}

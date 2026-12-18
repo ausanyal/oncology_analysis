@@ -1,0 +1,19 @@
+# Dependencies & build artifacts
+node_modules/
+.next/
+out/
+package-lock.json
+tsconfig.tsbuildinfo
+next-env.d.ts
+
+# Local medical records & uploads (NEVER commit personal health data)
+data/
+
+# Local secrets & API keys
+.env
+.env.local
+.env.*.local
+
+# OS & logs
+.DS_Store
+*.log

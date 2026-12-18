@@ -1,0 +1,11 @@
+# Never include local health records, secrets, git history, or build caches in container images
+data/
+.env
+.env.*
+.git/
+.gitignore
+.next/
+node_modules/
+npm-debug.log*
+.DS_Store
+README.md
